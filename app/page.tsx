@@ -2183,7 +2183,9 @@ export default function HomePage() {
               Aanbevolen:{' '}
               {analysisResult.sizing.recommendedProduct
                 ? analysisResult.sizing.recommendedProduct.label
-                : 'Geen haalbare batterijconfiguratie op basis van kWh + kW'}
+                : analysisResult.sizing.pvSelfConsumptionAdvice?.simulationAdvice.recommended.importReductionKwhAnnualized === 0
+                  ? 'Geen batterij aanbevolen: geen verschuifbare zonnestroom verlaagt de netafname.'
+                  : 'Geen haalbare batterijconfiguratie op basis van kWh + kW'}
             </p>
             {analysisResult.sizing.pvSelfConsumptionAdvice && (
               <>
@@ -2191,6 +2193,7 @@ export default function HomePage() {
                   Simulatiebasis: {analysisResult.sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.importReductionKwhAnnualized.toFixed(1)} kWh/jaar minder netafname,
                   {` `}{analysisResult.sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.exportReductionKwhAnnualized.toFixed(1)} kWh/jaar minder teruglevering en
                   {` `}{analysisResult.sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.cyclesPerYear.toFixed(1)} cycli/jaar.
+                  {' '}Marginale meeropbrengst: {analysisResult.sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.marginalGainPerAddedKwh?.toFixed(2) ?? '0.00'} kWh/jaar per extra kWh capaciteit.
                 </p>
                 <p>
                   Aanbevolen laad-/ontlaadvermogen: circa {analysisResult.sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.dischargePowerKw.toFixed(1)} kW.

@@ -1418,6 +1418,18 @@ export function computePvSelfConsumptionAdvice(
     )
     .sort((a, b) => a.capacityKwh - b.capacityKwh);
 
+  const hasAnyImportReduction = allScenarios.some((scenario) => scenario.importReductionKwhAnnualized > 0);
+  if (!hasAnyImportReduction) {
+    allScenarios.unshift(
+      simulatePvBatteryScenario(
+        intervals,
+        createBatteryConfig(0, effectiveUsableFraction, resolvedHybridConfig.roundTripEfficiency),
+        simulationConfig,
+        resolvedEconomics
+      )
+    );
+  }
+
   const formulaReferenceCapacity = formulaAdvice.roundedAdvice.recommendedKwh;
   const formulaReferenceScenario =
     allScenarios.find((scenario) => scenario.capacityKwh >= formulaReferenceCapacity) ??
@@ -1432,16 +1444,6 @@ export function computePvSelfConsumptionAdvice(
       ? resolvedHybridConfig.minMarginalGainPerAddedKwhBusiness
       : resolvedHybridConfig.minMarginalGainPerAddedKwhHome;
 
-  const maxImportReduction = Math.max(0, ...allScenarios.map((scenario) => scenario.importReductionKwhAnnualized));
-  const maxCycles = Math.max(0, ...allScenarios.map((scenario) => scenario.cyclesPerYear));
-  const maxMarginal = Math.max(
-    0,
-    ...allScenarios.map((scenario, index) => {
-      if (index === 0) return 0;
-      const previous = allScenarios[index - 1];
-      return (scenario.importReductionKwhAnnualized - previous.importReductionKwhAnnualized) / (scenario.capacityKwh - previous.capacityKwh);
-    })
-  );
   allScenarios.forEach((scenario, index) => {
     const previous = index > 0 ? allScenarios[index - 1] : undefined;
     if (previous) {
@@ -1456,6 +1458,12 @@ export function computePvSelfConsumptionAdvice(
     }
 
     const excludedReasons: string[] = [];
+    if (!hasAnyImportReduction && scenario.capacityKwh === 0) {
+      scenario.isEligible = true;
+      scenario.excludedReason = undefined;
+      return;
+    }
+    if (!hasAnyImportReduction) excludedReasons.push('Geen verschuifbare netafname met batterij');
     if (usedCustomerType === 'home' && scenario.capacityKwh > resolvedHybridConfig.maxHomeBatteryKwh && scenario.capacityKwh !== 64) {
       excludedReasons.push('Boven maximale thuisbatterijcapaciteit');
     }
@@ -1486,24 +1494,16 @@ export function computePvSelfConsumptionAdvice(
       (scenario) => scenario.importReductionKwhAnnualized >= targetImportReductionAnnualized * 0.7
     ) ?? fallbackScenario;
 
+  const bestSuitableImportReduction = Math.max(
+    0,
+    ...eligibleScenarios.map((scenario) => scenario.importReductionKwhAnnualized)
+  );
   const recommendedScenario =
-    eligibleScenarios
-      .map((scenario) => {
-        const normalizedImportReduction = maxImportReduction > 0 ? scenario.importReductionKwhAnnualized / maxImportReduction : 0;
-        const normalizedCycles = maxCycles > 0 ? Math.min(scenario.cyclesPerYear / maxCycles, 1) : 0;
-        const normalizedMarginalGain = maxMarginal > 0 ? Math.min((scenario.marginalGainPerAddedKwh ?? 0) / maxMarginal, 1) : 0;
-        const oversizeRatio =
-          formulaAdvice.rawAdvice.recommendedKwh > 0 ? scenario.capacityKwh / formulaAdvice.rawAdvice.recommendedKwh : 1;
-        let score =
-          normalizedImportReduction * 0.5 +
-          normalizedCycles * 0.25 +
-          normalizedMarginalGain * 0.25;
-        if (oversizeRatio > 3) score -= 0.5;
-        else if (oversizeRatio > 2) score -= 0.25;
-        else if (oversizeRatio > 1.5) score -= 0.1;
-        return { scenario, score };
-      })
-      .sort((a, b) => b.score - a.score || a.scenario.capacityKwh - b.scenario.capacityKwh)[0]?.scenario ?? fallbackScenario;
+    bestSuitableImportReduction <= 0
+      ? allScenarios.find((scenario) => scenario.capacityKwh === 0) ?? fallbackScenario
+      : [...eligibleScenarios]
+          .sort((a, b) => a.capacityKwh - b.capacityKwh)
+          .find((scenario) => scenario.importReductionKwhAnnualized >= bestSuitableImportReduction * 0.9) ?? fallbackScenario;
 
   const spaciousCandidates = allScenarios.filter((scenario) => {
     if (usedCustomerType === 'home' && scenario.capacityKwh > resolvedHybridConfig.maxHomeBatteryKwh && scenario.capacityKwh !== 64) {
@@ -1520,11 +1520,17 @@ export function computePvSelfConsumptionAdvice(
     fallbackScenario;
 
   conservativeScenario.recommendationReason =
-    'Kleinste zinvolle optie die al een groot deel van de praktische importreductie pakt.';
+    conservativeScenario.capacityKwh === 0
+      ? 'Geen verschuifbare zonnestroom verlaagt de netafname; daarom is 0 kWh de passende uitkomst.'
+      : 'Kleinste zinvolle optie die al een groot deel van de praktische importreductie pakt.';
   recommendedScenario.recommendationReason =
-    'Deze batterij is gekozen omdat hij de beste balans geeft tussen extra eigen verbruik, benutting en afvlakking van meeropbrengst.';
+    bestSuitableImportReduction <= 0
+      ? 'Geen batterij aanbevolen: geen gesimuleerde optie verlaagt de netafname.'
+      : `Kleinste technisch passende capaciteit die minstens 90% haalt van de beste gesimuleerde importreductie (${bestSuitableImportReduction.toFixed(1)} kWh/jaar). Onderbouwing: ${recommendedScenario.cyclesPerYear.toFixed(1)} cycli/jaar en ${recommendedScenario.marginalGainPerAddedKwh?.toFixed(2) ?? '0.00'} kWh/jaar marginale meeropbrengst per extra kWh.`;
   spaciousScenario.recommendationReason =
-    'Ruimste zinvolle optie voordat de meeropbrengst duidelijk afvlakt.';
+    spaciousScenario.capacityKwh === 0
+      ? 'Geen verschuifbare zonnestroom verlaagt de netafname; daarom is 0 kWh de passende uitkomst.'
+      : 'Ruimste zinvolle optie voordat de meeropbrengst duidelijk afvlakt.';
 
   const warnings = [...formulaAdvice.warnings];
   if (formulaAdvice.totals.numberOfDays < 365) {
@@ -1556,7 +1562,9 @@ export function computePvSelfConsumptionAdvice(
   const explanation = [
     ...formulaAdvice.explanation,
     `De formule geeft ${formulaAdvice.rawAdvice.recommendedKwh.toFixed(1)} kWh als basisinschatting.`,
-    `De kwartiersimulatie laat zien dat ${recommendedScenario.capacityKwh} kWh met circa ${recommendedScenario.dischargePowerKw.toFixed(1)} kW de beste balans geeft tussen importreductie, benutting en marginale meeropbrengst.`
+    recommendedScenario.capacityKwh === 0
+      ? 'De kwartiersimulatie vindt geen verschuifbare zonnestroom die de netafname verlaagt; er wordt daarom geen batterijproduct aanbevolen.'
+      : `De kwartiersimulatie adviseert ${recommendedScenario.capacityKwh} kWh: de kleinste technisch passende capaciteit die minstens 90% haalt van de beste gesimuleerde importreductie. Dit scenario heeft ${recommendedScenario.cyclesPerYear.toFixed(1)} cycli/jaar en ${recommendedScenario.marginalGainPerAddedKwh?.toFixed(2) ?? '0.00'} kWh/jaar marginale meeropbrengst per extra kWh.`
   ];
 
   return {
@@ -2047,18 +2055,19 @@ export function buildSizingResultFromPvSelfConsumptionAdvice(
 ): SizingResult {
   const recommendedScenario = hybridAdvice.simulationAdvice.recommended;
   const spaciousScenario = hybridAdvice.simulationAdvice.spacious;
+  const noImportReduction = recommendedScenario.importReductionKwhAnnualized <= 0;
 
   return {
-    kWhNeededRaw: formulaAdvice.rawAdvice.rawRecommendedKwh,
-    kWNeededRaw: recommendedScenario.dischargePowerKw,
-    kWhNeeded: recommendedScenario.capacityKwh,
-    kWNeeded: recommendedScenario.dischargePowerKw,
-    recommendedProduct: buildAdviceProduct(
-      recommendedScenario.capacityKwh,
-      hybridAdvice.usedCustomerType,
-      'Aanbevolen'
-    ),
-    alternativeProduct: buildAdviceProduct(spaciousScenario.capacityKwh, hybridAdvice.usedCustomerType, 'Ruim'),
+    kWhNeededRaw: noImportReduction ? 0 : formulaAdvice.rawAdvice.rawRecommendedKwh,
+    kWNeededRaw: noImportReduction ? 0 : recommendedScenario.dischargePowerKw,
+    kWhNeeded: noImportReduction ? 0 : recommendedScenario.capacityKwh,
+    kWNeeded: noImportReduction ? 0 : recommendedScenario.dischargePowerKw,
+    recommendedProduct: noImportReduction
+      ? null
+      : buildAdviceProduct(recommendedScenario.capacityKwh, hybridAdvice.usedCustomerType, 'Aanbevolen'),
+    alternativeProduct: noImportReduction || spaciousScenario.capacityKwh <= 0
+      ? null
+      : buildAdviceProduct(spaciousScenario.capacityKwh, hybridAdvice.usedCustomerType, 'Ruim'),
     noFeasibleBatteryByPower: false,
     pvFormulaAdvice: formulaAdvice,
     pvSelfConsumptionAdvice: hybridAdvice

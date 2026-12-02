@@ -677,7 +677,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
       ]
     : [];
   const kpiCards = [
-    ['Aanbevolen batterij', payload.sizing.recommendedProduct?.label ?? `${recommendedScenario?.capacityKwh ?? payload.sizing.kWhNeeded} kWh`],
+    ['Aanbevolen batterij', payload.sizing.recommendedProduct?.label ?? (recommendedScenario?.importReductionKwhAnnualized === 0 ? 'Geen batterij aanbevolen' : `${recommendedScenario?.capacityKwh ?? payload.sizing.kWhNeeded} kWh`)],
     ['Importreductie per jaar', recommendedScenario ? `${Math.round(recommendedScenario.importReductionKwhAnnualized).toLocaleString('nl-NL')} kWh/jaar` : '-'],
     ['Exportreductie per jaar', recommendedScenario ? `${Math.round(recommendedScenario.exportReductionKwhAnnualized).toLocaleString('nl-NL')} kWh/jaar` : '-'],
     ['Kwartiermetingen', payload.quality.rows.toLocaleString('nl-NL')],
@@ -689,7 +689,9 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
     { label: 'Aanbevolen', scenario: hybridAdvice?.simulationAdvice.recommended, tone: 'recommended' },
     { label: 'Ruim', scenario: hybridAdvice?.simulationAdvice.spacious, tone: 'muted' }
   ].filter((item) => item.scenario != null);
-  const recommendedProductLabel = payload.sizing.recommendedProduct?.label ?? 'Geen haalbare configuratie';
+  const noPvImportReduction = recommendedScenario?.importReductionKwhAnnualized === 0;
+  const recommendedProductLabel = payload.sizing.recommendedProduct?.label ??
+    (noPvImportReduction ? 'Geen batterij aanbevolen' : 'Geen haalbare configuratie');
   const recommendedCapacityText =
     payload.sizing.recommendedProduct != null
       ? `${payload.sizing.recommendedProduct.capacityKwh} kWh`
@@ -719,7 +721,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
         <p>Slimme opslagcapaciteit voor meer eigen verbruik, lagere netafname en toekomstbestendige energiecontrole.</p>
       </div>
       <div class="advice-card">
-        <div class="advice-label">${recommendedScenario ? 'Beste balans' : 'Aanbevolen configuratie'}</div>
+        <div class="advice-label">${noPvImportReduction ? 'Geen verschuifbare netafname' : recommendedScenario ? 'Kleinste capaciteit op de 90%-regel' : 'Aanbevolen configuratie'}</div>
         <div class="advice-title">${recommendedProductLabel}</div>
         <div class="advice-metrics">
           <div class="advice-metric"><span>Totale opslagcapaciteit</span><strong>${recommendedCapacityText}</strong></div>
@@ -738,7 +740,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
         <h2 class="section-title">Managementsamenvatting</h2>
         <p class="section-intro">Het advies combineert historische kwartierdata met een simulatie van batterijgedrag. De uitkomst hieronder is bedoeld als praktisch batterijadvies voor dimensionering en vervolgbesluitvorming.</p>
         <table><tbody>
-          <tr><th>Aanbevolen configuratie</th><td>${payload.sizing.recommendedProduct?.label ?? 'Geen haalbare configuratie'}</td></tr>
+          <tr><th>Aanbevolen configuratie</th><td>${recommendedProductLabel}</td></tr>
           <tr><th>Benodigde capaciteit</th><td>${payload.sizing.kWhNeeded.toFixed(2)} kWh</td></tr>
           <tr><th>Benodigd vermogen</th><td>${payload.sizing.kWNeeded.toFixed(2)} kW</td></tr>
           <tr><th>Importreductie per jaar</th><td>${recommendedScenario ? `${Math.round(recommendedScenario.importReductionKwhAnnualized).toLocaleString('nl-NL')} kWh/jaar` : '-'}</td></tr>
@@ -952,7 +954,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
     <section class="card">
         <h2 class="section-title">Conclusie en advies</h2>
         <table><tbody>
-          <tr><th>Aanbevolen batterij</th><td>${payload.sizing.recommendedProduct?.label ?? 'Geen haalbare configuratie'}</td></tr>
+          <tr><th>Aanbevolen batterij</th><td>${recommendedProductLabel}</td></tr>
           <tr><th>Waarom gekozen</th><td>${recommendedScenario?.recommendationReason ?? 'Beste balans tussen praktische opslag, benutting en waarde.'}</td></tr>
           <tr><th>Waarom groter niet altijd beter is</th><td>De meeropbrengst per extra kWh batterijcapaciteit vlakt af. Daardoor leveren grotere batterijen relatief minder extra importreductie en benutting op.</td></tr>
           <tr><th>Zelfstandig te begrijpen</th><td>Dit rapport combineert de formulematige basis met kwartiersimulatie, zodat een klant zonder applicatie kan volgen waarom de aanbevolen batterij is gekozen.</td></tr>

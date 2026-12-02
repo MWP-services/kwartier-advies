@@ -184,7 +184,18 @@ describe('calculations', () => {
     });
 
     expect(result.kWhNeededRaw).toBeLessThan(64);
-    expect(result.recommendedProduct?.capacityKwh).toBe(30);
+    expect(result.recommendedProduct?.capacityKwh).toBe(40);
+    const pvScenarios = result.pvSelfConsumptionAdvice!.simulationAdvice.allScenarios;
+    const bestReduction = Math.max(...pvScenarios.filter((scenario) => scenario.isEligible).map((scenario) => scenario.importReductionKwhAnnualized));
+    const smallerOption = pvScenarios.find((scenario) => scenario.capacityKwh === 30)!;
+    const recommendedOption = pvScenarios.find((scenario) => scenario.capacityKwh === result.recommendedProduct?.capacityKwh)!;
+    expect(smallerOption.isEligible).toBe(true);
+    expect(smallerOption.importReductionKwhAnnualized / bestReduction).toBeGreaterThanOrEqual(0.7);
+    expect(smallerOption.importReductionKwhAnnualized / bestReduction).toBeLessThan(0.9);
+    expect(recommendedOption.importReductionKwhAnnualized).toBeGreaterThanOrEqual(bestReduction * 0.9);
+    expect(result.pvSelfConsumptionAdvice?.simulationAdvice.recommended.recommendationReason).toContain('90%');
+    expect(result.pvSelfConsumptionAdvice?.simulationAdvice.recommended.recommendationReason).toContain('cycli/jaar');
+    expect(result.pvSelfConsumptionAdvice?.simulationAdvice.recommended.recommendationReason).toContain('marginale meeropbrengst');
     expect(result.pvFormulaAdvice?.rawAdvice.capReason).toContain('particuliere');
   });
 
