@@ -1758,6 +1758,11 @@ export default function HomePage() {
               Geen batterijconfiguratie voldoet aan het benodigde vermogen (kW).
             </p>
           )}
+          {analysisResult.analysisType === 'PEAK_SHAVING' && analysisResult.sizing.noScenarioMeetsCompliance && (
+            <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-3 text-amber-800">
+              Geen doorgerekende productconfiguratie haalt het ingestelde doel van {Math.round((appliedSettings?.compliance ?? draftSettings.compliance) * 100)}%. Er is daarom geen aanbevolen configuratie.
+            </p>
+          )}
 
           <KpiCards
             analysisType={analysisResult.analysisType}

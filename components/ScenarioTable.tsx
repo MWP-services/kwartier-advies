@@ -83,6 +83,7 @@ export function ScenarioTable({ analysisType, scenarios, recommendedCapacityKwh,
               <th className="p-2">Na kWh</th>
               <th className="p-2">Reductie kWh</th>
               <th className="p-2">Rest</th>
+              <th className="p-2">Restkwartieren</th>
               <th className="p-2">Compliance dataset</th>
               <th className="p-2">Gem. dagcompliance</th>
               <th className="p-2">Resterende max kW</th>
@@ -111,6 +112,7 @@ export function ScenarioTable({ analysisType, scenarios, recommendedCapacityKwh,
                         <td className="p-2">{scenario.exceedanceEnergyKwhAfter.toFixed(2)}</td>
                         <td className="p-2">{reductionKwh.toFixed(2)}</td>
                         <td className="p-2">{remainingPct.toFixed(2)}%</td>
+                        <td className="p-2">{scenario.exceedanceIntervalsAfter}</td>
                         <td className="p-2">{(scenario.achievedComplianceDataset * 100).toFixed(1)}%</td>
                         <td className="p-2">{(scenario.achievedComplianceDailyAverage * 100).toFixed(1)}%</td>
                         <td className="p-2">{scenario.maxRemainingExcessKw.toFixed(2)}</td>

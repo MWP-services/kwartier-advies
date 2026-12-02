@@ -64,6 +64,10 @@ export interface SizingResult {
   recommendedProduct: BatteryProduct | null;
   alternativeProduct: BatteryProduct | null;
   noFeasibleBatteryByPower: boolean;
+  noScenarioMeetsCompliance?: boolean;
+  recommendedScenarioRemainingIntervals?: number;
+  recommendedScenarioRemainingKw?: number;
+  recommendedScenarioAchievedCompliance?: number;
   pvFormulaAdvice?: PvStorageFormulaAdviceResult | null;
   pvSelfConsumptionAdvice?: PvSelfConsumptionAdviceResult | null;
 }

@@ -100,8 +100,7 @@ export function runAnalysis(
   const scenarios = simulateAllScenarios(
     intervals,
     sizing.kWNeeded,
-    sizing.recommendedProduct?.capacityKwh ?? 0,
-    { dischargeEfficiency: settings.efficiency }
+    sizing.recommendedProduct?.capacityKwh ?? 0
   );
   const exactProducts = [sizing.recommendedProduct, sizing.alternativeProduct].filter(
     (product): product is NonNullable<typeof product> => product != null
@@ -112,6 +111,32 @@ export function runAnalysis(
     if (existing >= 0) scenarios[existing] = exactScenario;
     else scenarios.push(exactScenario);
   }
+  const hasExceedanceEnergy = scenarios.some((scenario) => scenario.exceedanceEnergyKwhBefore > 0);
+  const compliantScenarios = scenarios.filter((scenario) =>
+    settings.compliance >= 1
+      ? scenario.exceedanceIntervalsAfter === 0
+      : scenario.achievedComplianceDataset >= settings.compliance
+  );
+  const pricedCompliantScenarios = compliantScenarios
+    .filter((scenario) => scenario.productKey && scenario.productPriceEur != null)
+    .sort((a, b) => a.productPriceEur! - b.productPriceEur! || a.capacityKwh - b.capacityKwh);
+  const productFromScenario = (scenario: (typeof pricedCompliantScenarios)[number]) => ({
+    label: scenario.optionLabel,
+    productKey: scenario.productKey,
+    capacityKwh: scenario.capacityKwh,
+    powerKw: scenario.maxDischargeKw,
+    totalPriceEur: scenario.productPriceEur,
+    breakdown: scenario.productBreakdown
+  });
+  const noScenarioMeetsCompliance = hasExceedanceEnergy && pricedCompliantScenarios.length === 0;
+  if (hasExceedanceEnergy) {
+    sizing.recommendedProduct = noScenarioMeetsCompliance ? null : productFromScenario(pricedCompliantScenarios[0]);
+    sizing.alternativeProduct = pricedCompliantScenarios[1] ? productFromScenario(pricedCompliantScenarios[1]) : null;
+  }
+  sizing.noScenarioMeetsCompliance = noScenarioMeetsCompliance;
+  sizing.recommendedScenarioRemainingIntervals = hasExceedanceEnergy ? pricedCompliantScenarios[0]?.exceedanceIntervalsAfter : undefined;
+  sizing.recommendedScenarioRemainingKw = hasExceedanceEnergy ? pricedCompliantScenarios[0]?.maxRemainingExcessKw : undefined;
+  sizing.recommendedScenarioAchievedCompliance = hasExceedanceEnergy ? pricedCompliantScenarios[0]?.achievedComplianceDataset : undefined;
   const highestPeakDay = findHighestPeakDay(intervals);
   const topExceededIntervals = highestPeakDay ? selectTopExceededIntervals(intervals, highestPeakDay, 20) : [];
   const exceedanceIntervals = peakMoments.length;

@@ -58,7 +58,10 @@ export function KpiCards({
           { label: 'Benodigd kW', value: sizing.kWNeeded.toFixed(2) },
           {
             label: 'Aanbevolen',
-            value: sizing.recommendedProduct ? `${sizing.recommendedProduct.capacityKwh} kWh` : 'Geen haalbare optie'
+            value: sizing.recommendedProduct ? sizing.recommendedProduct.label : 'Geen haalbare optie',
+            subtext: sizing.recommendedScenarioRemainingIntervals == null
+              ? undefined
+              : `Doel gehaald (${((sizing.recommendedScenarioAchievedCompliance ?? 0) * 100).toFixed(1)}%) · ${sizing.recommendedScenarioRemainingIntervals} kwartieren restoverschrijding · ${sizing.recommendedScenarioRemainingKw?.toFixed(1) ?? '0.0'} kW max.`
           }
         ];
 

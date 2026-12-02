@@ -1,4 +1,4 @@
-import { BATTERY_OPTIONS, type BatteryProduct, type ProcessedInterval } from './calculations';
+import { BATTERY_OPTIONS, type BatteryBreakdown, type BatteryProduct, type ProcessedInterval } from './calculations';
 import { getBatterySpecForCapacity } from './batterySpecs';
 import {
   getInitialSocKwh,
@@ -30,6 +30,8 @@ export interface SimulationConfig {
   dischargePowerKw?: number;
   usableCapacityKwh?: number;
   chargeEfficiency?: number;
+  productPriceEur?: number;
+  productBreakdown?: BatteryBreakdown[];
   productKey?: string;
 }
 
@@ -40,6 +42,8 @@ export interface ScenarioResult {
   usableCapacityKwh?: number;
   chargeEfficiency?: number;
   dischargeEfficiency?: number;
+  productPriceEur?: number;
+  productBreakdown?: BatteryBreakdown[];
   pvAnalysisMode?: PvAnalysisMode;
   pvStrategy?: PvStrategy;
   limitations?: string[];
@@ -268,6 +272,8 @@ export function simulateSingleScenario(
     ...(config?.usableCapacityKwh != null ? { usableCapacityKwh: config.usableCapacityKwh } : {}),
     ...(config?.chargeEfficiency != null ? { chargeEfficiency: config.chargeEfficiency } : {}),
     ...(config?.dischargeEfficiency != null ? { dischargeEfficiency: config.dischargeEfficiency } : {}),
+    ...(config?.productPriceEur != null ? { productPriceEur: config.productPriceEur } : {}),
+    ...(config?.productBreakdown != null ? { productBreakdown: config.productBreakdown } : {}),
     exceedanceIntervalsBefore,
     exceedanceIntervalsAfter,
     exceedanceEnergyKwhBefore,
@@ -309,6 +315,8 @@ export function simulateBatteryProductScenario(
     Math.max(0, ...intervals.map((interval) => interval.excessKw)), {
       ...config,
       productKey: product.productKey,
+      productPriceEur: product.totalPriceEur,
+      productBreakdown: product.breakdown,
       chargePowerKw: maxChargeKw,
       dischargePowerKw: Math.min(maxDischargeKw, product.powerKw),
       usableCapacityKwh,
@@ -332,7 +340,20 @@ export function simulateAllScenarios(
     const productKey = option.modular
       ? `${option.modular.baseSize}x${option.modular.count}`
       : `${option.capacityKwh}x1`;
-    const scenarioConfig = { ...effectiveConfig, productKey };
+    const priceBase = option.modular
+      ? BATTERY_OPTIONS.find((product) => product.capacityKwh === option.modular!.baseSize)
+      : BATTERY_OPTIONS.find((product) => product.capacityKwh === option.capacityKwh);
+    const productPriceEur = priceBase?.unitPriceEur == null
+      ? undefined
+      : priceBase.unitPriceEur * (option.modular?.count ?? 1);
+    const productBreakdown = priceBase == null ? undefined : [{
+      type: `${priceBase.capacityKwh} kWh`,
+      count: option.modular?.count ?? 1,
+      unitCapacityKwh: priceBase.capacityKwh,
+      unitPriceEur: priceBase.unitPriceEur,
+      totalPriceEur: productPriceEur
+    }];
+    const scenarioConfig = { ...effectiveConfig, productKey, productPriceEur, productBreakdown };
     return simulateSingleScenario(intervals, option.capacityKwh, sizingKwNeeded, maxExcessKw, scenarioConfig, option.label);
   });
 }
