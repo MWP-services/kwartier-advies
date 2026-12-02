@@ -107,12 +107,24 @@ function getProductBrochureKey(product: PdfPayload['sizing']['recommendedProduct
   return null;
 }
 
-function getRecommendedBrochureInfo(payload: PdfPayload): { key: string; dataUri: string } | null {
+function getRecommendedBrochureInfo(payload: PdfPayload, preferHybrid = false): { key: string; dataUri: string } | null {
   const product = payload.sizing.recommendedProduct;
   const baseKey = getProductBrochureKey(product);
 
   if (!baseKey) return null;
+  // Preserve advice capacities while using the current product brochure names.
+  const brochureFiles: Record<string, string[]> = {
+    '96': ['112.pdf'],
+    '232': ['All-In-One 232 kWh leaflet.pdf'],
+    '261': preferHybrid ? ['261 hybride.pdf', '261.pdf'] : ['261.pdf', '261 hybride.pdf']
+  };
+  const namedFiles = brochureFiles[baseKey] ?? [`${baseKey}.pdf`];
   const asset = getEmbeddedAsset([
+    ...namedFiles.flatMap((fileName) => [
+      path.join(process.cwd(), '.next', 'assets', fileName),
+      path.join(process.cwd(), 'assets', fileName),
+      path.join(process.cwd(), 'public', 'assets', fileName)
+    ]),
     path.join(process.cwd(), '.next', 'assets', `${baseKey}.pdf`),
     path.join(process.cwd(), '.next', 'assets', `${baseKey}.jpg`),
     path.join(process.cwd(), '.next', 'assets', `${baseKey}.png`),
@@ -539,7 +551,7 @@ function generatePvInteractiveReportHtml(payload: PdfPayload): string {
 
 function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
   const embeddedLogoSrc = getEmbeddedLogoSrc();
-  const brochure = getRecommendedBrochureInfo(payload);
+  const brochure = getRecommendedBrochureInfo(payload, true);
   const isFinancialReport = payload.reportVariant === 'financial';
   const formulaAdvice = payload.sizing.pvFormulaAdvice;
   const hybridAdvice = payload.sizing.pvSelfConsumptionAdvice;
@@ -1169,7 +1181,7 @@ export function generateInteractiveReportHtml(payload: PdfPayload): string {
         label: `${capacity} kWh`, capacityKwh: capacity, powerKw: 0,
         unitCapacityKwh: capacity, breakdown: undefined
       } as NonNullable<PdfPayload['sizing']['recommendedProduct']> }
-    });
+    }, true);
     logAnnualBill('report.brochure.selected', traceId, { capacityKwh: capacity, found: Boolean(brochure), brochureKey: brochure?.key }, brochure ? 'info' : 'warn');
     const html = reportType === 'customer'
       ? generateAnnualBillCustomerReportHtml(payload.annualBill, getEmbeddedLogoSrc(), brochure)
@@ -1630,7 +1642,7 @@ export function generateInteractiveReportHtml(payload: PdfPayload): string {
                    <p class="muted">Uw browser ondersteunt geen inline PDF-weergave. Open het HTML-rapport in een moderne browser.</p>
                  </object>`
               : `<img class="brochureFrame" src="${brochure.dataUri}" alt="Productsheet batterij ${brochure.key}" style="object-fit:contain;" />`
-            : `<div class="callout"><p class="callout-title">Productsheet niet gevonden</p><p class="callout-body">Verwacht in assets: 64.pdf / 96.pdf / 232.pdf / 261.pdf / 2090.pdf / 5015.pdf (of .jpg) op basis van de aanbevolen batterij.</p></div>`
+            : `<div class="callout"><p class="callout-title">Productsheet niet gevonden</p><p class="callout-body">Verwacht in assets: 64.pdf, 112.pdf (96 kWh-advies), All-In-One 232 kWh leaflet.pdf, 261.pdf, 261 hybride.pdf, 2090.pdf of 5015.pdf op basis van de aanbevolen batterij.</p></div>`
         }
         ${brochure ? `<div class="muted" style="margin-top:8px;">Gekoppelde brochure: ${brochure.key}</div>` : ''}
       </div>
