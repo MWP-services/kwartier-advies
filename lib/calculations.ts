@@ -812,18 +812,6 @@ function normalizeAnnual(value: number, numberOfDays: number): number {
   return value * (365 / numberOfDays);
 }
 
-function deriveIntervalMinutes(intervals: ProcessedInterval[], fallback = 15): number {
-  for (let index = 1; index < intervals.length; index += 1) {
-    const previous = parseTimestamp(intervals[index - 1].timestamp);
-    const current = parseTimestamp(intervals[index].timestamp);
-    const diffMinutes = (current.getTime() - previous.getTime()) / 60000;
-    if (Number.isFinite(diffMinutes) && diffMinutes > 0) {
-      return diffMinutes;
-    }
-  }
-  return fallback;
-}
-
 function createBatteryConfig(capacityKwh: number, usableFraction: number, roundTripEfficiency: number): PvBatteryConfig {
   const baseSpec = getBatterySpecForCapacity(capacityKwh);
   const mappedPowerKw = HOME_PV_POWER_MAP[capacityKwh];
@@ -1155,7 +1143,9 @@ export function simulatePvBatteryScenario(
   simulationConfig: PvSimulationConfig,
   economicsConfig?: PvEconomicsConfig
 ): PvBatterySimulationResult {
-  const intervalMinutes = deriveIntervalMinutes(intervals, simulationConfig.intervalMinutesFallback);
+  // PV energy values describe quarter-hour intervals; timestamp gaps are missing
+  // measurements and must not increase the charge/discharge window.
+  const intervalMinutes = simulationConfig.intervalMinutesFallback;
   const intervalHours = intervalMinutes / 60;
   const chargeEfficiency = Math.sqrt(batteryConfig.roundTripEfficiency);
   const dischargeEfficiency = Math.sqrt(batteryConfig.roundTripEfficiency);

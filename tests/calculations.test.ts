@@ -3,6 +3,7 @@ import {
   buildDayKwSeries,
   buildDayProfile,
   buildDataQualityReport,
+  simulatePvBatteryScenario,
   buildPvAdviceChartsData,
   BATTERY_OPTIONS,
   buildSizingResultFromPvSelfConsumptionAdvice,
@@ -715,5 +716,35 @@ describe('calculations', () => {
 
     expect(report.non15MinIntervals).toBe(0);
     expect(report.missingIntervalsCount).toBe(0);
+  });
+
+  it('keeps PV charging power per quarter-hour despite an initial 30-minute gap', () => {
+    const intervals = processIntervals([
+      { timestamp: '2024-01-01T10:00:00.000Z', consumptionKwh: 0, pvKwh: 0 },
+      { timestamp: '2024-01-01T10:30:00.000Z', consumptionKwh: 0, pvKwh: 0 },
+      { timestamp: '2024-01-01T10:45:00.000Z', consumptionKwh: 0, pvKwh: 0 },
+      { timestamp: '2024-01-01T11:00:00.000Z', consumptionKwh: 0, pvKwh: 40 }
+    ], 500);
+    const result = simulatePvBatteryScenario(
+      intervals,
+      { capacityKwh: 64, usableFraction: 1, chargePowerKw: 32, dischargePowerKw: 32, roundTripEfficiency: 1 },
+      { intervalMinutesFallback: 15, startSocFraction: 0, minSocFraction: 0, maxSocFraction: 1, resetSocDaily: false, allowCarryOver: true }
+    );
+
+    expect(result.chargedFromPvKwh).toBeCloseTo(8, 5);
+  });
+
+  it('reports missing and duplicate quarter-hour measurements', () => {
+    const start = Date.UTC(2024, 0, 1, 0, 0);
+    const report = buildDataQualityReport([
+      { timestamp: new Date(start).toISOString(), consumptionKwh: 1 },
+      { timestamp: new Date(start).toISOString(), consumptionKwh: 1 },
+      { timestamp: new Date(start + 30 * 60_000).toISOString(), consumptionKwh: 1 }
+    ]);
+
+    expect(report.missingIntervalsCount).toBe(1);
+    expect(report.duplicateCount).toBe(1);
+    expect(report.warnings.join(' ')).toContain('duplicate timestamps');
+    expect(report.warnings.join(' ')).toContain('non-15-minute interval transitions');
   });
 });
