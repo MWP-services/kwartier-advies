@@ -701,7 +701,10 @@ export default function HomePage() {
           formulaAdvice: analysisId ? undefined : analysisResult.sizing.pvFormulaAdvice ?? null,
           settings: {
             ...draftSettings,
-            pvCustomerType: appliedSettings?.pvCustomerType ?? draftSettings.pvCustomerType
+            pvCustomerType: appliedSettings?.pvCustomerType ?? draftSettings.pvCustomerType,
+            emergencyPowerEnabled: appliedSettings?.emergencyPowerEnabled ?? draftSettings.emergencyPowerEnabled,
+            emergencyPowerReservePercent:
+              appliedSettings?.emergencyPowerReservePercent ?? draftSettings.emergencyPowerReservePercent
           },
           priceIntervals: effectivePriceIntervals
         })

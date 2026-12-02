@@ -177,6 +177,7 @@ export interface PvBatterySimulationResult {
   optionLabel: string;
   capacityKwh: number;
   usableCapacityKwh: number;
+  emergencyPowerReserveKwh?: number;
   chargePowerKw: number;
   dischargePowerKw: number;
   importBeforeKwh: number;
@@ -1288,7 +1289,7 @@ export function simulatePvBatteryScenario(
   const lostExportRevenueAnnualEur = normalizeAnnual(lostExportRevenueEur, numberOfDays);
   const dynamicValueAnnualEur = normalizeAnnual(dynamicValueEur, numberOfDays);
   const grossAnnualSavingsEur =
-    economicsConfig?.pricingMode === 'dynamic'
+    economicsConfig?.pricingMode === 'dynamic' || economicsConfig?.pricingMode === 'variable'
       ? dynamicValueAnnualEur
       : grossSavingsAnnualEur - lostExportRevenueAnnualEur;
   const yearlyCostsEur = economicsConfig?.yearlyMaintenanceEur ?? 0;
@@ -1404,29 +1405,32 @@ export function computePvSelfConsumptionAdvice(
   };
 
   const allScenarios = scenarioOptions
-    .map((capacityKwh) =>
-      simulatePvBatteryScenario(
+    .map((capacityKwh) => {
+      const simulation = simulatePvBatteryScenario(
         intervals,
-        createBatteryConfig(
-          capacityKwh,
-          effectiveUsableFraction,
-          resolvedHybridConfig.roundTripEfficiency
-        ),
+        createBatteryConfig(capacityKwh, effectiveUsableFraction, resolvedHybridConfig.roundTripEfficiency),
         simulationConfig,
         resolvedEconomics
-      )
-    )
+      );
+      return {
+        ...simulation,
+        emergencyPowerReserveKwh: round2(capacityKwh * emergencyReserveFraction)
+      };
+    })
     .sort((a, b) => a.capacityKwh - b.capacityKwh);
 
   const hasAnyImportReduction = allScenarios.some((scenario) => scenario.importReductionKwhAnnualized > 0);
   if (!hasAnyImportReduction) {
     allScenarios.unshift(
-      simulatePvBatteryScenario(
-        intervals,
-        createBatteryConfig(0, effectiveUsableFraction, resolvedHybridConfig.roundTripEfficiency),
-        simulationConfig,
-        resolvedEconomics
-      )
+      {
+        ...simulatePvBatteryScenario(
+          intervals,
+          createBatteryConfig(0, effectiveUsableFraction, resolvedHybridConfig.roundTripEfficiency),
+          simulationConfig,
+          resolvedEconomics
+        ),
+        emergencyPowerReserveKwh: 0
+      }
     );
   }
 
@@ -1536,10 +1540,10 @@ export function computePvSelfConsumptionAdvice(
   if (formulaAdvice.totals.numberOfDays < 365) {
     warnings.push('Dataset korter dan 12 maanden; jaarlijkse waarden zijn opgeschaald en dus indicatief.');
   }
-  if (economicsEnabled && resolvedEconomics.pricingMode === 'dynamic') {
+  if (economicsEnabled && (resolvedEconomics.pricingMode === 'dynamic' || resolvedEconomics.pricingMode === 'variable')) {
     const stats = resolvedEconomics.pricingStats;
     warnings.push(
-      'Bij dynamische prijzen wordt de economische waarde per interval berekend. In PV-zelfverbruik laadt de batterij nog steeds alleen met zonne-overschot en niet voor actieve handel met netstroom.'
+      'Bij dynamische en variabele tarieven wordt de economische waarde per interval berekend. In PV-zelfverbruik laadt de batterij nog steeds alleen met zonne-overschot en niet voor actieve handel met netstroom.'
     );
     if (stats) {
       if (stats.hourlyMatches > 0) {
