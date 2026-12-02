@@ -99,10 +99,10 @@ function resolveInterpretation(
   const fractionHugeValues = hugeCount / values.length;
 
   if (mode === 'INTERVAL') {
-    return { interpretationUsed: 'INTERVAL', fractionNonDecreasing, medianDelta, fractionHugeValues };
+    return { interpretationUsed: 'INTERVAL', fractionNonDecreasing, medianDelta, fractionHugeValues, ambiguous: false };
   }
   if (mode === 'CUMULATIVE_DELTA') {
-    return { interpretationUsed: 'CUMULATIVE_DELTA', fractionNonDecreasing, medianDelta, fractionHugeValues };
+    return { interpretationUsed: 'CUMULATIVE_DELTA', fractionNonDecreasing, medianDelta, fractionHugeValues, ambiguous: false };
   }
 
   const isConstant = values.every((value) => value === values[0]);

@@ -16,7 +16,7 @@ import {
   type IntervalRecord
 } from './calculations';
 import { normalizeConsumptionSeries } from './normalization';
-import { buildPvSummaryFromScenario, findHighestPeakDay, simulateAllScenarios } from './simulation';
+import { buildPvSummaryFromScenario, findHighestPeakDay, simulateAllScenarios, simulateBatteryProductScenario } from './simulation';
 import { determinePvAnalysisMode } from './pvSimulation';
 
 export const OUTLIER_KW_THRESHOLD = 5000;
@@ -103,6 +103,15 @@ export function runAnalysis(
     sizing.recommendedProduct?.capacityKwh ?? 0,
     { dischargeEfficiency: settings.efficiency }
   );
+  const exactProducts = [sizing.recommendedProduct, sizing.alternativeProduct].filter(
+    (product): product is NonNullable<typeof product> => product != null
+  );
+  for (const product of exactProducts) {
+    const exactScenario = simulateBatteryProductScenario(intervals, product, sizing.kWNeeded);
+    const existing = scenarios.findIndex((scenario) => scenario.productKey === product.productKey);
+    if (existing >= 0) scenarios[existing] = exactScenario;
+    else scenarios.push(exactScenario);
+  }
   const highestPeakDay = findHighestPeakDay(intervals);
   const topExceededIntervals = highestPeakDay ? selectTopExceededIntervals(intervals, highestPeakDay, 20) : [];
   const exceedanceIntervals = peakMoments.length;

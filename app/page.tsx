@@ -277,6 +277,7 @@ export default function HomePage() {
   ]);
   const [priceFileName, setPriceFileName] = useState<string | null>(null);
   const [selectedScenario, setSelectedScenario] = useState(64);
+  const [selectedScenarioProductKey, setSelectedScenarioProductKey] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isCalculatingFinancials, setIsCalculatingFinancials] = useState(false);
@@ -599,6 +600,7 @@ export default function HomePage() {
       setFinancialResult(null);
       setFinancialPvAdviceCharts(null);
       setSelectedScenario(result.sizing.recommendedProduct?.capacityKwh ?? result.scenarios[0]?.capacityKwh ?? 64);
+      setSelectedScenarioProductKey(result.sizing.recommendedProduct?.productKey);
       setAnalyzedAt(new Date().toISOString());
       setAnalysisProgress({ percent: 100, label: 'Analyse gereed.' });
     } catch (err) {
@@ -1912,13 +1914,14 @@ export default function HomePage() {
                 scenarios={displayedPvScenarios}
                 recommendedCapacityKwh={analysisResult.sizing.recommendedProduct?.capacityKwh ?? null}
                 selectedScenarioCapacity={selectedScenario}
-                onSelectScenario={setSelectedScenario}
+                onSelectScenario={(capacity, productKey) => { setSelectedScenario(capacity); setSelectedScenarioProductKey(productKey); }}
               />
               <ScenarioCharts
                 analysisType={analysisResult.analysisType}
                 scenarios={displayedPvScenarios}
                 selectedScenarioCapacity={selectedScenario}
-                onSelectScenario={setSelectedScenario}
+                selectedScenarioProductKey={selectedScenarioProductKey}
+                onSelectScenario={(capacity, productKey) => { setSelectedScenario(capacity); setSelectedScenarioProductKey(productKey); }}
                 sizing={analysisResult.sizing}
                 efficiency={appliedSettings?.efficiency ?? draftSettings.efficiency}
                 safetyFactor={appliedSettings?.safetyFactor ?? draftSettings.safetyFactor}
@@ -2152,13 +2155,15 @@ export default function HomePage() {
                 analysisType={analysisResult.analysisType}
                 scenarios={analysisResult.scenarios}
                 recommendedCapacityKwh={analysisResult.sizing.recommendedProduct?.capacityKwh ?? null}
+                preferredProductKeys={[analysisResult.sizing.recommendedProduct?.productKey, analysisResult.sizing.alternativeProduct?.productKey].filter((key): key is string => key != null)}
               />
 
               <ScenarioCharts
                 analysisType={analysisResult.analysisType}
                 scenarios={analysisResult.scenarios}
                 selectedScenarioCapacity={selectedScenario}
-                onSelectScenario={setSelectedScenario}
+                selectedScenarioProductKey={selectedScenarioProductKey}
+                onSelectScenario={(capacity, productKey) => { setSelectedScenario(capacity); setSelectedScenarioProductKey(productKey); }}
                 sizing={analysisResult.sizing}
                 efficiency={appliedSettings?.efficiency ?? draftSettings.efficiency}
                 safetyFactor={appliedSettings?.safetyFactor ?? draftSettings.safetyFactor}

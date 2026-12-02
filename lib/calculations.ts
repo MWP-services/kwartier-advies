@@ -358,6 +358,7 @@ export interface PvAdviceChartsData {
 
 export interface BatteryProduct {
   label: string;
+  productKey?: string;
   capacityKwh: number;
   powerKw: number;
   modular?: boolean;
@@ -481,6 +482,7 @@ function toBatteryProduct(candidate: BatteryConfigurationCandidate): BatteryProd
     ];
   return {
     label: candidate.label,
+    productKey: breakdown.map((item) => `${item.unitCapacityKwh}x${item.count}`).sort().join('+') || `${candidate.totalCapacityKwh}x1`,
     capacityKwh: candidate.totalCapacityKwh,
     powerKw: candidate.totalPowerKw,
     unitCapacityKwh: candidate.unitCapacityKwh,
