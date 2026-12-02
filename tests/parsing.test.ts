@@ -69,6 +69,21 @@ describe('parsing', () => {
     ]);
   });
 
+  it.each([
+    ['0,250', 0.25],
+    ['0.125', 0.125],
+    ['1.234,56', 1234.56],
+    ['1,234.56', 1234.56]
+  ])('parses CSV energy value %s as %s kWh', (raw, expected) => {
+    const mapped = mapRows(
+      [{ timestamp: '2025-01-01 00:15', consumption: raw }],
+      { timestamp: 'timestamp', consumptionKwh: 'consumption' }
+    );
+
+    expect(mapped).toHaveLength(1);
+    expect(mapped[0].consumptionKwh).toBe(expected);
+  });
+
   it('does not classify supplier export headers as PV generation headers', () => {
     expect(hasLikelyPvHeader(['datum tijd tot', 'Verbruik (kWh)', 'Teruglevering (kWh)'])).toBe(false);
     expect(isLikelyPvHeader('Teruglevering (kWh)')).toBe(false);

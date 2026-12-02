@@ -154,13 +154,25 @@ function parseNumericCell(value: unknown): number {
   const trimmed = value.trim();
   if (!trimmed) return Number.NaN;
 
-  const normalized = trimmed
-    .replace(/\s/g, '')
-    .replace(/\.(?=\d{3}(?:\D|$))/g, '')
-    .replace(/,(?=\d{3}(?:\D|$))/g, '')
-    .replace(',', '.');
+  const compact = trimmed.replace(/[\s\u00a0\u202f]/g, '');
+  const lastDot = compact.lastIndexOf('.');
+  const lastComma = compact.lastIndexOf(',');
 
-  return Number(normalized);
+  // When both separators appear, the last one is the decimal separator.
+  if (lastDot >= 0 && lastComma >= 0) {
+    const decimalSeparator = lastDot > lastComma ? '.' : ',';
+    const groupingSeparator = decimalSeparator === '.' ? ',' : '.';
+    return Number(compact.split(groupingSeparator).join('').replace(decimalSeparator, '.'));
+  }
+
+  // A single separator is decimal, including when exactly three digits follow it
+  // (for example 0,250 or 0.125). Repeated separators are treated as grouping.
+  const separator = lastDot >= 0 ? '.' : lastComma >= 0 ? ',' : undefined;
+  if (!separator) return Number(compact);
+
+  const count = compact.split(separator).length - 1;
+  if (count > 1) return Number(compact.split(separator).join(''));
+  return Number(compact.replace(separator, '.'));
 }
 
 export function mapRows(rows: Record<string, unknown>[], mapping: ColumnMapping): IntervalRecord[] {
