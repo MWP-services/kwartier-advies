@@ -14,6 +14,7 @@ export type Method = 'MAX_PEAK' | 'P95' | 'FULL_COVERAGE';
 export interface IntervalRecord {
   timestamp: string;
   consumptionKwh: number;
+  importKwh?: number;
   exportKwh?: number;
   pvKwh?: number;
   importPriceEurPerKwh?: number;

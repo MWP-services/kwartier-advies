@@ -3,6 +3,7 @@ import {
   buildDayKwSeries,
   buildDayProfile,
   buildDataQualityReport,
+  derivePvIntervalFlow,
   simulatePvBatteryScenario,
   buildPvAdviceChartsData,
   BATTERY_OPTIONS,
@@ -18,6 +19,9 @@ import {
   selectMinimumCostBatteryOptions,
   selectTopExceededIntervals
 } from '@/lib/calculations';
+import { defaultAnalysisSettings } from '@/lib/analysis';
+import { runAnalysis } from '@/lib/clientAnalysis';
+import { autoDetectColumns, mapRows } from '@/lib/parsing';
 
 const rows = Array.from({ length: 12 }, (_, idx) => ({
   timestamp: new Date(Date.UTC(2024, 0, 1, 0, idx * 15)).toISOString(),
@@ -746,5 +750,39 @@ describe('calculations', () => {
     expect(report.duplicateCount).toBe(1);
     expect(report.warnings.join(' ')).toContain('duplicate timestamps');
     expect(report.warnings.join(' ')).toContain('non-15-minute interval transitions');
+  });
+
+  it('uses measured import and export as the PV battery net flow while preserving both totals', () => {
+    const mapping = autoDetectColumns(['Tijdstip', 'P1 import (kWh)', 'P1 export (kWh)', 'PV opwek (kWh)'])!;
+    const mapped = mapRows([
+      { Tijdstip: '2025-06-01 12:00', 'P1 import (kWh)': 2, 'P1 export (kWh)': 3, 'PV opwek (kWh)': 4 }
+    ], mapping);
+    const result = runAnalysis(mapped, {
+      ...defaultAnalysisSettings,
+      analysisType: 'PV_SELF_CONSUMPTION',
+      interpretationMode: 'INTERVAL'
+    })!;
+
+    expect(result.intervals[0]).toMatchObject({ consumptionKwh: 3, importKwh: 2, exportKwh: 3, pvKwh: 4 });
+    const flow = derivePvIntervalFlow(result.intervals[0]);
+    expect(flow.surplusKwh).toBe(1);
+    expect(flow.loadDeficitKwh).toBe(0);
+  });
+
+  it('derives 5 kWh total use from 2 kWh P1 import and 3 kWh PV with no export', () => {
+    const mapping = autoDetectColumns(['Tijdstip', 'P1 import (kWh)', 'P1 export (kWh)', 'PV opwek (kWh)'])!;
+    const mapped = mapRows([
+      { Tijdstip: '2025-06-01 12:00', 'P1 import (kWh)': 2, 'P1 export (kWh)': 0, 'PV opwek (kWh)': 3 }
+    ], mapping);
+    const result = runAnalysis(mapped, {
+      ...defaultAnalysisSettings,
+      analysisType: 'PV_SELF_CONSUMPTION',
+      interpretationMode: 'INTERVAL'
+    })!;
+
+    expect(result.intervals[0]).toMatchObject({ consumptionKwh: 5, importKwh: 2, exportKwh: 0, pvKwh: 3 });
+    const flow = derivePvIntervalFlow(result.intervals[0]);
+    expect(flow.loadDeficitKwh).toBe(2);
+    expect(flow.surplusKwh).toBe(0);
   });
 });

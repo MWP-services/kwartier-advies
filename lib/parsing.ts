@@ -6,6 +6,7 @@ import { parseTimestamp } from './datetime';
 export interface ColumnMapping {
   timestamp: string;
   consumptionKwh: string;
+  importKwh?: string;
   exportKwh?: string;
   pvKwh?: string;
 }
@@ -86,9 +87,15 @@ const CONSUMPTION_HEADER_CANDIDATES = [
   'consumption',
   'verbruik',
   'verbruik (kwh)',
-  'import_kwh',
-  'afname',
   'load'
+];
+
+const IMPORT_HEADER_CANDIDATES = [
+  'import_kwh', 'grid_import_kwh', 'net_import_kwh', 'afname_kwh', 'afname', 'netafname', 'netafname_kwh', 'p1_import_kwh'
+];
+
+const TOTAL_CONSUMPTION_HEADER_CANDIDATES = [
+  'total_consumption_kwh', 'total_usage_kwh', 'totaalverbruik_kwh', 'totaal_verbruik_kwh', 'load_kwh', 'load'
 ];
 
 const EXPORT_HEADER_CANDIDATES = [
@@ -100,6 +107,7 @@ const EXPORT_HEADER_CANDIDATES = [
   'teruglevering',
   'teruglevering (kwh)',
   'injectie'
+  , 'p1_export_kwh', 'grid_export_kwh', 'net_export_kwh', 'netto_teruglevering_kwh'
 ];
 
 const PV_HEADER_CANDIDATES = [
@@ -112,6 +120,7 @@ const PV_HEADER_CANDIDATES = [
   'opbrengst_kwh',
   'opwek',
   'productie'
+  , 'pv_opwek_kwh', 'pv_generation_kwh'
 ];
 
 function matchesAnyHeaderCandidate(header: string, candidates: string[]): boolean {
@@ -133,7 +142,11 @@ export function autoDetectColumns(headers: string[]): ColumnMapping | null {
     candidates.map((candidate) => lookup.get(normalizeHeader(candidate))).find((value) => value != null);
 
   const timestamp = findHeader(TIMESTAMP_HEADER_CANDIDATES);
-  const consumptionKwh = findHeader(CONSUMPTION_HEADER_CANDIDATES);
+  const importKwh = findHeader(IMPORT_HEADER_CANDIDATES);
+  const consumptionKwh =
+    findHeader(TOTAL_CONSUMPTION_HEADER_CANDIDATES) ??
+    findHeader(CONSUMPTION_HEADER_CANDIDATES) ??
+    importKwh;
 
   if (!timestamp || !consumptionKwh) {
     return null;
@@ -142,6 +155,7 @@ export function autoDetectColumns(headers: string[]): ColumnMapping | null {
   return {
     timestamp,
     consumptionKwh,
+    ...(importKwh ? { importKwh } : {}),
     exportKwh: findHeader(EXPORT_HEADER_CANDIDATES),
     pvKwh: findHeader(PV_HEADER_CANDIDATES)
   };
@@ -181,24 +195,32 @@ export function mapRows(rows: Record<string, unknown>[], mapping: ColumnMapping)
   rows.forEach((row) => {
     const timestampRaw = row[mapping.timestamp];
     const consumptionRaw = row[mapping.consumptionKwh];
+    const importRaw = mapping.importKwh ? row[mapping.importKwh] : undefined;
     const exportRaw = mapping.exportKwh ? row[mapping.exportKwh] : undefined;
     const pvRaw = mapping.pvKwh ? row[mapping.pvKwh] : undefined;
 
     const timestamp = parseTimestamp(timestampRaw);
-    const consumptionKwh = parseNumericCell(consumptionRaw);
+    let consumptionKwh = parseNumericCell(consumptionRaw);
+    const importKwh = importRaw == null ? Number.NaN : parseNumericCell(importRaw);
+    const exportKwh = exportRaw == null ? Number.NaN : parseNumericCell(exportRaw);
+    const pvKwh = pvRaw == null ? Number.NaN : parseNumericCell(pvRaw);
+
+    // If the detected consumption column is the P1 import column, derive total
+    // load from the measured grid balance and PV production.
+    if (mapping.importKwh === mapping.consumptionKwh && !Number.isNaN(pvKwh)) {
+      consumptionKwh = (Number.isNaN(importKwh) ? 0 : importKwh) + pvKwh - (Number.isNaN(exportKwh) ? 0 : exportKwh);
+    }
 
     if (Number.isNaN(timestamp.getTime()) || Number.isNaN(consumptionKwh)) {
       return;
     }
 
-    const parsedExport = exportRaw == null ? undefined : parseNumericCell(exportRaw);
-    const parsedPv = pvRaw == null ? undefined : parseNumericCell(pvRaw);
-
     mapped.push({
       timestamp: timestamp.toISOString(),
       consumptionKwh,
-      exportKwh: Number.isNaN(parsedExport) ? undefined : parsedExport,
-      pvKwh: Number.isNaN(parsedPv) ? undefined : parsedPv
+      ...(Number.isNaN(importKwh) ? {} : { importKwh }),
+      exportKwh: Number.isNaN(exportKwh) ? undefined : exportKwh,
+      pvKwh: Number.isNaN(pvKwh) ? undefined : pvKwh
     });
   });
 

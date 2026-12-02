@@ -244,6 +244,7 @@ export function normalizeEnergyDataset(rows: IntervalRecord[], options: Normaliz
     preparedRows.push({
       timestamp: timestamp.toISOString(),
       consumptionKwh: consumption,
+      importKwh: row.importKwh == null || Number.isNaN(Number(row.importKwh)) ? undefined : Number(row.importKwh),
       pvKwh,
       exportKwh
     });
@@ -257,6 +258,7 @@ export function normalizeEnergyDataset(rows: IntervalRecord[], options: Normaliz
   const normalizedRows = preparedRows.map((row, index) => ({
     timestamp: row.timestamp,
     consumptionKwh: perSeries.consumptionKwh.values[index] ?? 0,
+    importKwh: row.importKwh,
     pvKwh: perSeries.pvKwh.values[index],
     exportKwh: perSeries.exportKwh.values[index]
   }));
