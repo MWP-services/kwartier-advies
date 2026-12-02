@@ -8,7 +8,7 @@ import type {
 } from '@/lib/calculations';
 import { buildPvAdviceChartsData, computePvSelfConsumptionAdvice } from '@/lib/calculations';
 import { attachPricesToIntervals, type PriceInterval } from '@/lib/pricing';
-import { fetchHistoricalDynamicPricesForRange } from '@/src/lib/dynamicPrices';
+import { fetchHistoricalDynamicPricesForRange, type DynamicTariffDetails } from '@/src/lib/dynamicPrices';
 import { getAnalysisResult } from '@/lib/serverDataStore';
 import { getAnalysisJobStore } from '@/lib/analysisJobStore';
 
@@ -71,13 +71,24 @@ async function resolveDynamicPriceIntervals(
   if (!range) return submittedPriceIntervals;
 
   try {
-    const dynamicPoints = await fetchHistoricalDynamicPricesForRange(range.start, range.end);
+    const dynamicPoints = await fetchHistoricalDynamicPricesForRange(range.start, range.end, {
+      importMarkupEurPerKwh: settings.pvDynamicImportMarkupEurPerKwh,
+      fixedEnergyTaxEurPerKwh: settings.pvDynamicEnergyTaxEurPerKwh,
+      energyTaxVatTreatment: settings.pvDynamicEnergyTaxVatTreatment,
+      exportMarkupEurPerKwh: settings.pvDynamicExportDeductionEurPerKwh,
+      vatPercent: settings.pvDynamicVatPercent
+    });
     return dynamicPoints.map((point) => ({
       ts: point.start,
       startTs: point.start,
       endTs: point.end,
       importPriceEurPerKwh: point.importPriceEurPerKwh,
       exportPriceEurPerKwh: point.exportPriceEurPerKwh,
+      marketPriceEurPerKwh: point.marketPriceEurPerKwh,
+      importMarkupEurPerKwh: point.priceComponents?.importMarkupEurPerKwh,
+      energyTaxVatTreatment: point.priceComponents?.energyTaxVatTreatment,
+      exportDeductionEurPerKwh: point.priceComponents?.exportDeductionEurPerKwh,
+      vatPercent: point.priceComponents?.vatPercent,
       source: 'dynamic_exact' as const
     }));
   } catch {
@@ -107,11 +118,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Analyse niet gevonden. Voer de analyse opnieuw uit.' }, { status: 404 });
     }
 
-    const priceIntervals = await resolveDynamicPriceIntervals(
+    const resolvedPriceIntervals = await resolveDynamicPriceIntervals(
       intervals,
       body.settings,
       body.priceIntervals ?? []
     );
+    const hasUploadedDynamicTariffs = body.settings.pvPricingMode === 'dynamic' && (body.priceIntervals?.length ?? 0) > 0;
+    const priceIntervals = hasUploadedDynamicTariffs
+      ? resolvedPriceIntervals.map((price) => ({ ...price, fixedEnergyTaxEurPerKwh: 0 }))
+      : resolvedPriceIntervals;
     const pricingAttachment =
       body.settings.pvPricingMode === 'average'
         ? null
@@ -123,6 +138,47 @@ export async function POST(request: Request) {
             priceIntervals,
             fallbackToAveragePrices: body.settings.pvFallbackToAveragePrices
           });
+
+    const automaticPrices = body.settings.pvPricingMode === 'dynamic' && (body.priceIntervals?.length ?? 0) === 0;
+    const dynamicTariffDetails: DynamicTariffDetails | null = body.settings.pvPricingMode !== 'dynamic'
+      ? null
+      : automaticPrices
+        ? {
+            source: 'automatic',
+            marketPriceBasis: 'ex_vat',
+            averageMarketPriceEurPerKwh:
+              priceIntervals.length > 0
+                ? priceIntervals.reduce((sum, point) => sum + (point.marketPriceEurPerKwh ?? 0), 0) / priceIntervals.length
+                : undefined,
+            averageImportPriceEurPerKwh:
+              priceIntervals.length > 0
+                ? priceIntervals.reduce((sum, point) => sum + point.importPriceEurPerKwh, 0) / priceIntervals.length
+                : undefined,
+            averageExportPriceEurPerKwh:
+              priceIntervals.length > 0
+                ? priceIntervals.reduce((sum, point) => sum + (point.exportPriceEurPerKwh ?? 0), 0) / priceIntervals.length
+                : undefined,
+            importMarkupEurPerKwh: body.settings.pvDynamicImportMarkupEurPerKwh,
+            energyTaxEurPerKwh: body.settings.pvDynamicEnergyTaxEurPerKwh,
+            energyTaxVatTreatment: body.settings.pvDynamicEnergyTaxVatTreatment,
+            exportDeductionEurPerKwh: body.settings.pvDynamicExportDeductionEurPerKwh,
+            vatPercent: body.settings.pvDynamicVatPercent,
+            missingComponents: [
+              body.settings.pvDynamicImportMarkupEurPerKwh == null ? 'Inkoopopslag' : null,
+              body.settings.pvDynamicEnergyTaxEurPerKwh == null ? 'Energiebelasting' : null,
+              body.settings.pvDynamicEnergyTaxVatTreatment == null ? 'Btw-behandeling energiebelasting' : null,
+              body.settings.pvDynamicExportDeductionEurPerKwh == null ? 'Terugleverinhouding' : null,
+              body.settings.pvDynamicVatPercent == null ? 'Btw-percentage' : null,
+              priceIntervals.length === 0 || pricingAttachment?.pricingStats.missingPrices
+                ? 'Marktprijs voor een of meer kwartieren'
+                : null
+            ].filter((item): item is string => item != null)
+          }
+        : {
+            source: 'upload',
+            marketPriceBasis: 'uploaded_customer_final',
+            missingComponents: pricingAttachment?.pricingStats.missingPrices ? ['Prijs voor een of meer kwartieren'] : []
+          };
 
     const pricedIntervals = pricingAttachment?.intervalsWithPrices ?? intervals;
     const financialAdvice = computePvSelfConsumptionAdvice(pricedIntervals, {
@@ -145,7 +201,7 @@ export async function POST(request: Request) {
       ? buildPvAdviceChartsData(formulaAdvice, intervals, financialAdvice)
       : null;
 
-    return NextResponse.json({ financialAdvice: compactPvSelfConsumptionAdvice(financialAdvice), charts });
+    return NextResponse.json({ financialAdvice: compactPvSelfConsumptionAdvice(financialAdvice), charts, dynamicTariffDetails });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Financiele analyse op de server is mislukt.' },
