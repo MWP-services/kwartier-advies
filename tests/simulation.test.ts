@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { processIntervals } from '@/lib/calculations';
+import { processIntervals, selectMinimumCostBatteryOptions } from '@/lib/calculations';
+import { defaultAnalysisSettings } from '@/lib/analysis';
+import { runAnalysis } from '@/lib/clientAnalysis';
 import { resolveBatteryPhysics } from '@/lib/batteryPhysics';
 import {
   generateScenarioOptions,
   orderScenariosForRecommendationDisplay,
   simulateAllScenarios,
   simulateAllPvScenarios,
+  simulateBatteryProductScenario,
   simulatePvScenario,
   simulateSingleScenario
 } from '@/lib/simulation';
@@ -90,6 +93,123 @@ describe('simulation', () => {
     const options = generateScenarioOptions({ targetKwh: 500, maxTotalOptions: 12 });
     const uniqueCapacities = new Set(options.map((option) => option.capacityKwh));
     expect(uniqueCapacities.size).toBe(options.length);
+  });
+
+  it('simulates and displays exact mixed-module products by product mix identity', () => {
+    const products = selectMinimumCostBatteryOptions(300, 145);
+    const recommended = products.recommendedProduct!;
+    const alternative = products.alternativeProduct!;
+    const intervals = processIntervals([
+      { timestamp: '2024-01-01T00:00:00.000Z', consumptionKwh: 25 },
+      { timestamp: '2024-01-01T00:15:00.000Z', consumptionKwh: 60 }
+    ], 100);
+    const recommendedScenario = simulateBatteryProductScenario(intervals, recommended, 145);
+    const alternativeScenario = simulateBatteryProductScenario(intervals, alternative, 145);
+    const displayed = orderScenariosForRecommendationDisplay(
+      [recommendedScenario, alternativeScenario], recommended.capacityKwh, 9,
+      [recommended.productKey!, alternative.productKey!]
+    );
+
+    expect(recommended.capacityKwh).toBe(325);
+    expect(recommended.powerKw).toBe(155);
+    expect(recommendedScenario.optionLabel).toBe(recommended.label);
+    expect(recommendedScenario.productKey).toBe(recommended.productKey);
+    expect(recommendedScenario.maxDischargeKw).toBe(155);
+    expect(recommendedScenario.maxChargeKw).toBe(157);
+    expect(recommendedScenario.usableCapacityKwh).toBeCloseTo((64.3 + 261.24) * 0.9, 5);
+    expect(recommendedScenario.chargeEfficiency).toBeCloseTo(Math.sqrt(0.9), 5);
+    expect(recommendedScenario.dischargeEfficiency).toBeCloseTo(Math.sqrt(0.9), 5);
+    expect(displayed.map((scenario) => scenario.productKey)).toEqual([recommended.productKey, alternative.productKey]);
+  });
+
+  it('includes exact recommended and alternative product simulations in peak-shaving analysis', () => {
+    const rows = Array.from({ length: 7 }, (_, index) => ({
+      timestamp: new Date(Date.UTC(2024, 0, 1, 0, index * 15)).toISOString(),
+      consumptionKwh: 157.5
+    }));
+    const result = runAnalysis(rows, {
+      ...defaultAnalysisSettings,
+      analysisType: 'PEAK_SHAVING',
+      contractedPowerKw: 500,
+      method: 'MAX_PEAK',
+      compliance: 0.95,
+      safetyFactor: 1.2,
+      efficiency: 0.9,
+      interpretationMode: 'INTERVAL'
+    })!;
+    const mixed = selectMinimumCostBatteryOptions(300, 145).recommendedProduct!;
+    const recommendedScenario = result.scenarios.find((scenario) => scenario.productKey === mixed.productKey)!;
+    const alternativeScenario = result.scenarios.find((scenario) => scenario.productKey === result.sizing.alternativeProduct?.productKey);
+
+    expect(mixed.capacityKwh).toBe(325);
+    expect(mixed.powerKw).toBe(155);
+    expect(recommendedScenario.optionLabel).toBe(mixed.label);
+    expect(recommendedScenario?.maxDischargeKw).toBe(155);
+    expect(alternativeScenario?.optionLabel).toBe(result.sizing.alternativeProduct?.label);
+    expect(alternativeScenario).toBeDefined();
+  });
+
+  it('chooses the cheapest simulated option meeting a lower energy-reduction target across long and short peaks', () => {
+    const rows = [
+      ...Array.from({ length: 12 }, (_, index) => ({
+        timestamp: new Date(Date.UTC(2024, 0, 1, 0, index * 15)).toISOString(),
+        consumptionKwh: 127.5
+      })),
+      { timestamp: '2024-01-02T00:00:00.000Z', consumptionKwh: 145 },
+      { timestamp: '2024-01-02T00:15:00.000Z', consumptionKwh: 125 }
+    ];
+    const result = runAnalysis(rows, {
+      ...defaultAnalysisSettings,
+      analysisType: 'PEAK_SHAVING', contractedPowerKw: 500, method: 'MAX_PEAK',
+      compliance: 0.5, safetyFactor: 1.2, efficiency: 0.9, interpretationMode: 'INTERVAL'
+    })!;
+    const selected = result.scenarios.find((scenario) => scenario.productKey === result.sizing.recommendedProduct?.productKey)!;
+    const cheaper = result.scenarios.filter((scenario) => scenario.productPriceEur! < selected.productPriceEur!)
+      .filter((scenario) => scenario.achievedComplianceDataset >= 0.5);
+
+    expect(result.sizing.noScenarioMeetsCompliance).toBe(false);
+    expect(selected.achievedComplianceDataset).toBeGreaterThanOrEqual(0.5);
+    expect(cheaper).toHaveLength(0);
+    expect(selected.exceedanceIntervalsAfter).toBeGreaterThan(0);
+    expect(selected.maxRemainingExcessKw).toBeGreaterThan(0);
+  });
+
+  it('does not choose a battery that only works on initial charge when several days have no charging headroom', () => {
+    const rows = Array.from({ length: 3 }, (_, day) => [
+      ...Array.from({ length: 28 }, (_, quarter) => ({
+        timestamp: new Date(Date.UTC(2024, 0, day + 1, 0, quarter * 15)).toISOString(),
+        consumptionKwh: 127.5
+      })),
+      { timestamp: new Date(Date.UTC(2024, 0, day + 1, 7, 0)).toISOString(), consumptionKwh: 125 }
+    ]).flat();
+    const result = runAnalysis(rows, {
+      ...defaultAnalysisSettings,
+      analysisType: 'PEAK_SHAVING', contractedPowerKw: 500, method: 'MAX_PEAK',
+      compliance: 1, safetyFactor: 1, efficiency: 0.9, interpretationMode: 'INTERVAL'
+    })!;
+    const selected = result.scenarios.find((scenario) => scenario.productKey === result.sizing.recommendedProduct?.productKey)!;
+    const smallestOption = result.scenarios.find((scenario) => scenario.capacityKwh === 64)!;
+
+    expect(result.sizing.noScenarioMeetsCompliance).toBe(false);
+    expect(selected.exceedanceIntervalsAfter).toBe(0);
+    expect(selected.capacityKwh).toBeGreaterThan(64);
+    expect(smallestOption.exceedanceIntervalsAfter).toBeGreaterThan(0);
+  });
+
+  it('clears the recommendation when no simulated option reaches 100 percent coverage', () => {
+    const rows = Array.from({ length: 16 }, (_, index) => ({
+      timestamp: new Date(Date.UTC(2024, 0, 1, 0, index * 15)).toISOString(),
+      consumptionKwh: 375
+    }));
+    const result = runAnalysis(rows, {
+      ...defaultAnalysisSettings,
+      analysisType: 'PEAK_SHAVING', contractedPowerKw: 500, method: 'MAX_PEAK',
+      compliance: 1, safetyFactor: 1, efficiency: 0.9, interpretationMode: 'INTERVAL'
+    })!;
+
+    expect(result.sizing.noScenarioMeetsCompliance).toBe(true);
+    expect(result.sizing.recommendedProduct).toBeNull();
+    expect(result.scenarios.every((scenario) => scenario.exceedanceIntervalsAfter > 0)).toBe(true);
   });
 
   it('orders peak-shaving display scenarios with the recommendation near the middle', () => {

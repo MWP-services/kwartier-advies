@@ -1,4 +1,5 @@
-import { BATTERY_OPTIONS, type ProcessedInterval } from './calculations';
+import { BATTERY_OPTIONS, type BatteryBreakdown, type BatteryProduct, type ProcessedInterval } from './calculations';
+import { getBatterySpecForCapacity } from './batterySpecs';
 import {
   getInitialSocKwh,
   getMaxChargeIntervalKwh,
@@ -25,12 +26,24 @@ export interface SimulationConfig {
   dischargeEfficiency?: number;
   reserveEnergyForTradingKwh?: number;
   reserveEmptyCapacityForTradingKwh?: number;
+  chargePowerKw?: number;
+  dischargePowerKw?: number;
+  usableCapacityKwh?: number;
+  chargeEfficiency?: number;
+  productPriceEur?: number;
+  productBreakdown?: BatteryBreakdown[];
+  productKey?: string;
 }
 
 export interface ScenarioResult {
   optionLabel: string;
+  productKey?: string;
   capacityKwh: number;
   usableCapacityKwh?: number;
+  chargeEfficiency?: number;
+  dischargeEfficiency?: number;
+  productPriceEur?: number;
+  productBreakdown?: BatteryBreakdown[];
   pvAnalysisMode?: PvAnalysisMode;
   pvStrategy?: PvStrategy;
   limitations?: string[];
@@ -93,26 +106,30 @@ export interface ScenarioResult {
 export function orderScenariosForRecommendationDisplay(
   scenarios: ScenarioResult[],
   recommendedCapacityKwh: number | null | undefined,
-  maxItems = 9
+  maxItems = 9,
+  preferredProductKeys: string[] = []
 ): ScenarioResult[] {
   if (scenarios.length <= 1 || recommendedCapacityKwh == null) return scenarios;
 
   const sortedByCapacity = [...scenarios].sort((a, b) => a.capacityKwh - b.capacityKwh);
-  const recommended =
+  const pinned = preferredProductKeys
+    .map((key) => scenarios.find((scenario) => scenario.productKey === key))
+    .filter((scenario): scenario is ScenarioResult => scenario != null);
+  const recommended = pinned[0] ??
     sortedByCapacity.find((scenario) => scenario.capacityKwh === recommendedCapacityKwh) ?? sortedByCapacity[0];
   const targetBefore = Math.min(2, Math.max(1, Math.floor((maxItems - 1) / 2)));
   const targetAfter = Math.max(0, maxItems - targetBefore - 1);
   const smaller = sortedByCapacity.filter((scenario) => scenario.capacityKwh < recommended.capacityKwh).slice(-targetBefore);
   const larger = sortedByCapacity.filter((scenario) => scenario.capacityKwh > recommended.capacityKwh).slice(0, targetAfter);
-  const selected = [...smaller, recommended, ...larger];
+  const selected = [...new Map([...pinned, ...smaller, recommended, ...larger].map((scenario) => [scenario.productKey ?? `${scenario.capacityKwh}:${scenario.optionLabel}`, scenario])).values()];
 
   if (selected.length >= maxItems || sortedByCapacity.length === selected.length) {
     return selected.slice(0, maxItems);
   }
 
-  const selectedCapacities = new Set(selected.map((scenario) => scenario.capacityKwh));
+  const selectedKeys = new Set(selected.map((scenario) => scenario.productKey ?? `${scenario.capacityKwh}:${scenario.optionLabel}`));
   const fill = sortedByCapacity
-    .filter((scenario) => !selectedCapacities.has(scenario.capacityKwh))
+    .filter((scenario) => !selectedKeys.has(scenario.productKey ?? `${scenario.capacityKwh}:${scenario.optionLabel}`))
     .sort(
       (a, b) =>
         Math.abs(a.capacityKwh - recommended.capacityKwh) - Math.abs(b.capacityKwh - recommended.capacityKwh) ||
@@ -160,17 +177,22 @@ export function simulateSingleScenario(
   optionLabel?: string
 ): ScenarioResult {
   const initialSocRatio = config?.initialSocRatio ?? 0.5;
-  const { spec, chargeEfficiency: chargeEff, dischargeEfficiency: dischargeEff, minSocKwh, maxSocKwh } =
+  const { spec, chargeEfficiency: resolvedChargeEff, dischargeEfficiency: dischargeEff, minSocKwh, maxSocKwh } =
     resolveBatteryPhysics(batteryCapacityKwh, config);
-  const maxChargeKw = spec.maxChargeKw;
-  const maxDischargeKw = spec.maxDischargeKw;
+  const chargeEff = config?.chargeEfficiency ?? resolvedChargeEff;
+  const maxChargeKw = config?.chargePowerKw ?? spec.maxChargeKw;
+  const maxDischargeKw = config?.dischargePowerKw ?? spec.maxDischargeKw;
   // By default simulate each scenario with its own physical power capability.
   // A global powerCapKw can still be provided explicitly through config when needed.
   const powerCapKw = config?.powerCapKw ?? Math.min(maxExcessKw, maxDischargeKw);
-  const batteryCapacityLimitKwh = maxSocKwh;
+  const usableCapacityKwh = config?.usableCapacityKwh ?? maxSocKwh - minSocKwh;
+  const minCapacityKwh = config?.usableCapacityKwh != null ? 0 : minSocKwh;
+  const batteryCapacityLimitKwh = config?.usableCapacityKwh != null ? usableCapacityKwh : maxSocKwh;
   const contractKw = Math.max(0, ...intervals.map((interval) => interval.consumptionKw - interval.excessKw));
 
-  let soc = getInitialSocKwh(batteryCapacityKwh, initialSocRatio, config);
+  let soc = config?.usableCapacityKwh != null
+    ? usableCapacityKwh * Math.max(0, Math.min(1, initialSocRatio))
+    : getInitialSocKwh(batteryCapacityKwh, initialSocRatio, config);
   let exceedanceIntervalsBefore = 0;
   let exceedanceIntervalsAfter = 0;
   let exceedanceEnergyKwhBefore = 0;
@@ -200,10 +222,10 @@ export function simulateSingleScenario(
 
       const dischargeLimitKw = Math.min(maxDischargeKw, powerCapKw);
       const dischargeNeedKwh = Math.min(interval.excessKw, dischargeLimitKw) * 0.25;
-      const deliverableFromSocKwh = Math.max(0, soc - minSocKwh) * dischargeEff;
+      const deliverableFromSocKwh = Math.max(0, soc - minCapacityKwh) * dischargeEff;
       const deliveredToLoadKwh = Math.min(dischargeNeedKwh, getMaxDischargeIntervalKwh(dischargeLimitKw), deliverableFromSocKwh);
       if (dischargeEff > 0) {
-        soc = Math.max(minSocKwh, soc - deliveredToLoadKwh / dischargeEff);
+        soc = Math.max(minCapacityKwh, soc - deliveredToLoadKwh / dischargeEff);
       }
       const dischargeKw = deliveredToLoadKwh / 0.25;
 
@@ -246,6 +268,12 @@ export function simulateSingleScenario(
     optionLabel:
       optionLabel ?? BATTERY_OPTIONS.find((b) => b.capacityKwh === batteryCapacityKwh)?.label ?? `${batteryCapacityKwh} kWh`,
     capacityKwh: batteryCapacityKwh,
+    ...(config?.productKey ? { productKey: config.productKey } : {}),
+    ...(config?.usableCapacityKwh != null ? { usableCapacityKwh: config.usableCapacityKwh } : {}),
+    ...(config?.chargeEfficiency != null ? { chargeEfficiency: config.chargeEfficiency } : {}),
+    ...(config?.dischargeEfficiency != null ? { dischargeEfficiency: config.dischargeEfficiency } : {}),
+    ...(config?.productPriceEur != null ? { productPriceEur: config.productPriceEur } : {}),
+    ...(config?.productBreakdown != null ? { productBreakdown: config.productBreakdown } : {}),
     exceedanceIntervalsBefore,
     exceedanceIntervalsAfter,
     exceedanceEnergyKwhBefore,
@@ -261,6 +289,43 @@ export function simulateSingleScenario(
   };
 }
 
+export function simulateBatteryProductScenario(
+  intervals: ProcessedInterval[],
+  product: BatteryProduct,
+  sizingKwNeeded: number,
+  config?: SimulationConfig
+): ScenarioResult {
+  const modules = product.breakdown?.length
+    ? product.breakdown
+    : [{ type: product.label, count: 1, unitCapacityKwh: product.capacityKwh }];
+  const specs = modules.map((module) => ({
+    count: module.count,
+    spec: getBatterySpecForCapacity(module.unitCapacityKwh)
+  }));
+  const maxChargeKw = specs.reduce((sum, item) => sum + item.spec.maxChargeKw * item.count, 0);
+  const maxDischargeKw = specs.reduce((sum, item) => sum + item.spec.maxDischargeKw * item.count, 0);
+  const nominalCapacity = specs.reduce((sum, item) => sum + item.spec.capacityKwh * item.count, 0);
+  const usableCapacityKwh = specs.reduce((sum, item) => sum + item.spec.capacityKwh * 0.9 * item.count, 0);
+  const roundTripEfficiency = nominalCapacity > 0
+    ? specs.reduce((sum, item) => sum + item.spec.roundTripEfficiency * item.spec.capacityKwh * item.count, 0) / nominalCapacity
+    : 0.9;
+  const dischargeEfficiency = config?.dischargeEfficiency ?? Math.sqrt(roundTripEfficiency);
+  const chargeEfficiency = config?.chargeEfficiency ?? Math.sqrt(roundTripEfficiency);
+  const simulated = simulateSingleScenario(intervals, product.capacityKwh, sizingKwNeeded,
+    Math.max(0, ...intervals.map((interval) => interval.excessKw)), {
+      ...config,
+      productKey: product.productKey,
+      productPriceEur: product.totalPriceEur,
+      productBreakdown: product.breakdown,
+      chargePowerKw: maxChargeKw,
+      dischargePowerKw: Math.min(maxDischargeKw, product.powerKw),
+      usableCapacityKwh,
+      dischargeEfficiency,
+      chargeEfficiency
+    }, product.label);
+  return simulated;
+}
+
 export function simulateAllScenarios(
   intervals: ProcessedInterval[],
   sizingKwNeeded: number,
@@ -271,9 +336,26 @@ export function simulateAllScenarios(
   const effectiveConfig = typeof targetKwhOrConfig === 'number' ? config : targetKwhOrConfig;
   const options = generateScenarioOptions({ targetKwh });
   const maxExcessKw = Math.max(0, ...intervals.map((interval) => interval.excessKw));
-  return options.map((option) =>
-    simulateSingleScenario(intervals, option.capacityKwh, sizingKwNeeded, maxExcessKw, effectiveConfig, option.label)
-  );
+  return options.map((option) => {
+    const productKey = option.modular
+      ? `${option.modular.baseSize}x${option.modular.count}`
+      : `${option.capacityKwh}x1`;
+    const priceBase = option.modular
+      ? BATTERY_OPTIONS.find((product) => product.capacityKwh === option.modular!.baseSize)
+      : BATTERY_OPTIONS.find((product) => product.capacityKwh === option.capacityKwh);
+    const productPriceEur = priceBase?.unitPriceEur == null
+      ? undefined
+      : priceBase.unitPriceEur * (option.modular?.count ?? 1);
+    const productBreakdown = priceBase == null ? undefined : [{
+      type: `${priceBase.capacityKwh} kWh`,
+      count: option.modular?.count ?? 1,
+      unitCapacityKwh: priceBase.capacityKwh,
+      unitPriceEur: priceBase.unitPriceEur,
+      totalPriceEur: productPriceEur
+    }];
+    const scenarioConfig = { ...effectiveConfig, productKey, productPriceEur, productBreakdown };
+    return simulateSingleScenario(intervals, option.capacityKwh, sizingKwNeeded, maxExcessKw, scenarioConfig, option.label);
+  });
 }
 
 export function findHighestPeakDay(intervals: ProcessedInterval[]): string | null {

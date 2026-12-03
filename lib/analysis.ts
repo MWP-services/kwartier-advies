@@ -85,6 +85,11 @@ export interface AnalysisSettings {
   pvImportPriceEurPerKwh: number;
   pvExportCompensationEurPerKwh: number;
   pvFeedInCostEurPerKwh: number;
+  pvDynamicImportMarkupEurPerKwh?: number;
+  pvDynamicEnergyTaxEurPerKwh?: number;
+  pvDynamicEnergyTaxVatTreatment?: 'included' | 'excluded';
+  pvDynamicExportDeductionEurPerKwh?: number;
+  pvDynamicVatPercent?: number;
   pvInstallationCostEur?: number;
   pvYearlyMaintenanceEur?: number;
   includeHistogram?: boolean;
@@ -132,6 +137,11 @@ export const defaultAnalysisSettings: AnalysisSettings = {
   pvImportPriceEurPerKwh: 0.3,
   pvExportCompensationEurPerKwh: 0.05,
   pvFeedInCostEurPerKwh: 0,
+  pvDynamicImportMarkupEurPerKwh: undefined,
+  pvDynamicEnergyTaxEurPerKwh: undefined,
+  pvDynamicEnergyTaxVatTreatment: undefined,
+  pvDynamicExportDeductionEurPerKwh: undefined,
+  pvDynamicVatPercent: undefined,
   pvInstallationCostEur: undefined,
   pvYearlyMaintenanceEur: 0,
   includeHistogram: true,
@@ -158,6 +168,11 @@ export function analysisSettingsEqual(a: AnalysisSettings, b: AnalysisSettings):
     a.pvImportPriceEurPerKwh === b.pvImportPriceEurPerKwh &&
     a.pvExportCompensationEurPerKwh === b.pvExportCompensationEurPerKwh &&
     a.pvFeedInCostEurPerKwh === b.pvFeedInCostEurPerKwh &&
+    a.pvDynamicImportMarkupEurPerKwh === b.pvDynamicImportMarkupEurPerKwh &&
+    a.pvDynamicEnergyTaxEurPerKwh === b.pvDynamicEnergyTaxEurPerKwh &&
+    a.pvDynamicEnergyTaxVatTreatment === b.pvDynamicEnergyTaxVatTreatment &&
+    a.pvDynamicExportDeductionEurPerKwh === b.pvDynamicExportDeductionEurPerKwh &&
+    a.pvDynamicVatPercent === b.pvDynamicVatPercent &&
     (a.pvInstallationCostEur ?? 0) === (b.pvInstallationCostEur ?? 0) &&
     (a.pvYearlyMaintenanceEur ?? 0) === (b.pvYearlyMaintenanceEur ?? 0) &&
     (a.includeHistogram ?? true) === (b.includeHistogram ?? true) &&

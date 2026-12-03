@@ -55,6 +55,45 @@ describe('dynamic prices', () => {
     expect(prices.exportPriceEurPerKwh).toBeCloseTo(0.09, 5);
   });
 
+  it('builds an automatic customer tariff from the market price, markup, tax, and VAT settings', async () => {
+    let requestedUrl = '';
+    const fetchImpl: typeof fetch = async (input) => {
+      requestedUrl = String(input);
+      return new Response(JSON.stringify({ prices: [{ readingDate: '2025-04-01T00:00:00.000Z', price: 100 }] }), { status: 200 });
+    };
+
+    const [point] = await fetchEnergyZeroPricesForDate('2025-04-01T00:00:00.000Z', {
+      fetchImpl,
+      energyZeroBaseUrl: 'https://tariff-test.local',
+      importMarkupEurPerKwh: 0.02,
+      fixedEnergyTaxEurPerKwh: 0.03,
+      energyTaxVatTreatment: 'excluded',
+      exportMarkupEurPerKwh: 0.01,
+      vatPercent: 21
+    });
+
+    expect(new URL(requestedUrl).searchParams.get('inclBtw')).toBe('false');
+    expect(point.marketPriceEurPerKwh).toBeCloseTo(0.1, 5);
+    expect(point.importPriceEurPerKwh).toBeCloseTo(0.1815, 5);
+    expect(point.exportPriceEurPerKwh).toBeCloseTo(0.1089, 5);
+    expect(point.priceComponents).toMatchObject({
+      importMarkupEurPerKwh: 0.02,
+      energyTaxEurPerKwh: 0.03,
+      energyTaxVatTreatment: 'excluded',
+      exportDeductionEurPerKwh: 0.01,
+      vatPercent: 21
+    });
+  });
+
+  it('preserves negative export tariffs after applying the contract deduction and VAT', () => {
+    const prices = calculateDynamicIntervalPrices(-0.02, {
+      exportMarkupEurPerKwh: 0.01,
+      vatPercent: 21
+    });
+
+    expect(prices.exportPriceEurPerKwh).toBeCloseTo(-0.0363, 5);
+  });
+
   it('fetches a date range and de-duplicates overlapping EnergyZero windows', async () => {
     const fetchImpl: typeof fetch = async () =>
       new Response(

@@ -2,6 +2,7 @@ import React, { useState, type ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScenarioTable } from '@/components/ScenarioTable';
+import { KpiCards } from '@/components/KpiCards';
 import { ScenarioCharts } from '@/components/ScenarioCharts';
 import type { ScenarioResult } from '@/lib/simulation';
 import type { SizingResult } from '@/lib/calculations';
@@ -129,11 +130,29 @@ describe('PV scenario comparison', () => {
 
   it('preserves the peak-shaving table metrics', () => {
     render(<ScenarioTable analysisType="PEAK_SHAVING" recommendedCapacityKwh={64}
-      scenarios={[{ ...scenario(64), exceedanceEnergyKwhBefore: 100, exceedanceEnergyKwhAfter: 25 }]} />);
+      scenarios={[{ ...scenario(64), exceedanceEnergyKwhBefore: 100, exceedanceEnergyKwhAfter: 25, exceedanceIntervalsAfter: 2, maxRemainingExcessKw: 8 }]} />);
     const table = within(screen.getByRole('table'));
     expect(table.getByText('100.00')).toBeVisible();
     expect(table.getByText('25.00')).toBeVisible();
     expect(table.getByText('75.00')).toBeVisible();
     expect(table.getByText('25.00%')).toBeVisible();
+    expect(table.getByText('Restkwartieren')).toBeVisible();
+    expect(table.getByText('2')).toBeVisible();
+    expect(table.getByText('8.00')).toBeVisible();
+  });
+
+  it('shows the chosen peak-shaving scenario and its residual exceedance in the advice card', () => {
+    render(<KpiCards analysisType="PEAK_SHAVING" maxObservedKw={580} maxObservedTimestamp={null}
+      exceedanceIntervals={2} pvSummary={null} sizing={{
+        ...sizing,
+        recommendedProduct: { label: 'ESS Cabinet 96 kWh', capacityKwh: 96, powerKw: 48 },
+        recommendedScenarioRemainingIntervals: 2,
+        recommendedScenarioRemainingKw: 8,
+        recommendedScenarioAchievedCompliance: 0.96
+      }} />);
+
+    const advice = screen.getByText('ESS Cabinet 96 kWh');
+    expect(advice).toBeVisible();
+    expect(screen.getByText(/Doel gehaald \(96.0%\) · 2 kwartieren restoverschrijding · 8.0 kW max/)).toBeVisible();
   });
 });

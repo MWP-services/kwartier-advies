@@ -18,7 +18,8 @@ interface ScenarioChartsProps {
   analysisType: AnalysisType;
   scenarios: ScenarioResult[];
   selectedScenarioCapacity: number;
-  onSelectScenario: (capacity: number) => void;
+  selectedScenarioProductKey?: string;
+  onSelectScenario: (capacity: number, productKey?: string) => void;
   sizing: SizingResult;
   efficiency: number;
   safetyFactor: number;
@@ -29,19 +30,22 @@ export function ScenarioCharts({
   analysisType,
   scenarios,
   selectedScenarioCapacity,
+  selectedScenarioProductKey,
   onSelectScenario,
   sizing,
   efficiency,
   safetyFactor,
   compliance
 }: ScenarioChartsProps) {
-  const selected = scenarios.find((scenario) => scenario.capacityKwh === selectedScenarioCapacity)
+  const selected = (selectedScenarioProductKey ? scenarios.find((scenario) => scenario.productKey === selectedScenarioProductKey) : undefined)
+    ?? scenarios.find((scenario) => scenario.capacityKwh === selectedScenarioCapacity)
     ?? scenarios.find((scenario) => scenario.capacityKwh === sizing.recommendedProduct?.capacityKwh)
     ?? scenarios[0];
   const displayScenarios =
     analysisType === 'PV_SELF_CONSUMPTION'
       ? scenarios
-      : orderScenariosForRecommendationDisplay(scenarios, sizing.recommendedProduct?.capacityKwh, 9);
+      : orderScenariosForRecommendationDisplay(scenarios, sizing.recommendedProduct?.capacityKwh, 9,
+          [sizing.recommendedProduct?.productKey, sizing.alternativeProduct?.productKey].filter((key): key is string => key != null));
   const pvMode = scenarios[0]?.pvAnalysisMode ?? null;
   const pvStrategy = scenarios[0]?.pvStrategy ?? 'SELF_CONSUMPTION_ONLY';
   const gridAfterComplianceKwh = sizing.kWhNeededRaw;
@@ -82,10 +86,13 @@ export function ScenarioCharts({
           <h3 className="wx-title !mb-0">Impact geselecteerde batterij</h3>
           <label className="min-w-0 text-sm sm:max-w-xs">
             Batterijcapaciteit
-            <select value={selected?.capacityKwh ?? ''} disabled={!selected}
-              onChange={(event) => onSelectScenario(Number(event.target.value))} className="wx-input">
+            <select value={selected ? (selected.productKey ?? String(selected.capacityKwh)) : ''} disabled={!selected}
+              onChange={(event) => {
+                const scenario = scenarios.find((item) => (item.productKey ?? String(item.capacityKwh)) === event.target.value);
+                if (scenario) onSelectScenario(scenario.capacityKwh, scenario.productKey);
+              }} className="wx-input">
               {[...scenarios].sort((a, b) => a.capacityKwh - b.capacityKwh).map((scenario) => (
-                <option key={scenario.capacityKwh} value={scenario.capacityKwh}>
+                <option key={scenario.productKey ?? `${scenario.capacityKwh}:${scenario.optionLabel}`} value={scenario.productKey ?? String(scenario.capacityKwh)}>
                   {scenario.optionLabel}{scenario.capacityKwh === sizing.recommendedProduct?.capacityKwh ? ' — Aanbevolen' : ''}
                 </option>
               ))}

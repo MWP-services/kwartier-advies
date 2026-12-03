@@ -71,13 +71,15 @@ function resolveInterpretation(
   fractionNonDecreasing: number;
   medianDelta: number;
   fractionHugeValues: number;
+  ambiguous: boolean;
 } {
   if (values.length < 2) {
     return {
       interpretationUsed: mode === 'CUMULATIVE_DELTA' ? 'CUMULATIVE_DELTA' : 'INTERVAL',
       fractionNonDecreasing: 0,
       medianDelta: 0,
-      fractionHugeValues: values.length === 1 && values[0] > hugeKwhThreshold ? 1 : 0
+      fractionHugeValues: values.length === 1 && values[0] > hugeKwhThreshold ? 1 : 0,
+      ambiguous: false
     };
   }
 
@@ -97,20 +99,23 @@ function resolveInterpretation(
   const fractionHugeValues = hugeCount / values.length;
 
   if (mode === 'INTERVAL') {
-    return { interpretationUsed: 'INTERVAL', fractionNonDecreasing, medianDelta, fractionHugeValues };
+    return { interpretationUsed: 'INTERVAL', fractionNonDecreasing, medianDelta, fractionHugeValues, ambiguous: false };
   }
   if (mode === 'CUMULATIVE_DELTA') {
-    return { interpretationUsed: 'CUMULATIVE_DELTA', fractionNonDecreasing, medianDelta, fractionHugeValues };
+    return { interpretationUsed: 'CUMULATIVE_DELTA', fractionNonDecreasing, medianDelta, fractionHugeValues, ambiguous: false };
   }
 
+  const isConstant = values.every((value) => value === values[0]);
+  const ambiguous = isConstant && fractionHugeValues <= 0.001;
   const looksCumulative =
-    (fractionNonDecreasing > 0.98 && medianDelta >= 0) || fractionHugeValues > 0.001;
+    (!ambiguous && fractionNonDecreasing > 0.98 && medianDelta >= 0) || fractionHugeValues > 0.001;
 
   return {
     interpretationUsed: looksCumulative ? 'CUMULATIVE_DELTA' : 'INTERVAL',
     fractionNonDecreasing,
     medianDelta,
-    fractionHugeValues
+    fractionHugeValues,
+    ambiguous
   };
 }
 
@@ -191,6 +196,9 @@ function normalizeSeriesValue(
   if (outlierCount > 0) {
     warnings.push(`${series}: ${outlierCount} outlier(s) boven ${options.outlierKwThreshold} kW zijn op 0 gezet.`);
   }
+  if (interpretation.ambiguous && options.interpretationMode === 'AUTO') {
+    warnings.push(`${series}: meetreeks is constant en kan intervalverbruik of een cumulatieve meterstand zijn. Kies INTERVAL of CUMULATIVE_DELTA.`);
+  }
 
   return {
     values,
@@ -236,6 +244,7 @@ export function normalizeEnergyDataset(rows: IntervalRecord[], options: Normaliz
     preparedRows.push({
       timestamp: timestamp.toISOString(),
       consumptionKwh: consumption,
+      importKwh: row.importKwh == null || Number.isNaN(Number(row.importKwh)) ? undefined : Number(row.importKwh),
       pvKwh,
       exportKwh
     });
@@ -249,6 +258,7 @@ export function normalizeEnergyDataset(rows: IntervalRecord[], options: Normaliz
   const normalizedRows = preparedRows.map((row, index) => ({
     timestamp: row.timestamp,
     consumptionKwh: perSeries.consumptionKwh.values[index] ?? 0,
+    importKwh: row.importKwh,
     pvKwh: perSeries.pvKwh.values[index],
     exportKwh: perSeries.exportKwh.values[index]
   }));

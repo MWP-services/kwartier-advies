@@ -9,11 +9,12 @@ interface ScenarioTableProps {
   analysisType: AnalysisType;
   scenarios: ScenarioResult[];
   recommendedCapacityKwh: number | null;
+  preferredProductKeys?: string[];
   selectedScenarioCapacity?: number;
-  onSelectScenario?: (capacity: number) => void;
+  onSelectScenario?: (capacity: number, productKey?: string) => void;
 }
 
-export function ScenarioTable({ analysisType, scenarios, recommendedCapacityKwh, selectedScenarioCapacity, onSelectScenario }: ScenarioTableProps) {
+export function ScenarioTable({ analysisType, scenarios, recommendedCapacityKwh, preferredProductKeys = [], selectedScenarioCapacity, onSelectScenario }: ScenarioTableProps) {
   const [showAll, setShowAll] = useState(false);
   if (analysisType === 'PV_SELF_CONSUMPTION') {
     const nearby = orderScenariosForRecommendationDisplay(scenarios, recommendedCapacityKwh, 5);
@@ -31,9 +32,11 @@ export function ScenarioTable({ analysisType, scenarios, recommendedCapacityKwh,
         {!options.length && <p className="text-sm text-slate-600">Geen batterijscenario&apos;s beschikbaar.</p>}
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {options.map((scenario) => {
-            const recommended = scenario.capacityKwh === recommendedCapacityKwh;
+            const recommended = preferredProductKeys.length > 0
+              ? scenario.productKey === preferredProductKeys[0]
+              : scenario.capacityKwh === recommendedCapacityKwh;
             return (
-              <article key={scenario.capacityKwh} aria-label={`${scenario.capacityKwh} kWh batterij`}
+              <article key={scenario.productKey ?? scenario.capacityKwh} aria-label={`${scenario.capacityKwh} kWh batterij`}
                 className={`min-w-0 rounded-lg border p-4 ${recommended ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-white'}`}>
                 <h4 className="font-semibold text-slate-900">{scenario.capacityKwh} kWh</h4>
                 <p className="text-xs font-medium text-emerald-700">
@@ -47,7 +50,7 @@ export function ScenarioTable({ analysisType, scenarios, recommendedCapacityKwh,
                 {scenario.paybackIndicative && <p className="mt-1 text-xs text-amber-700">Terugverdientijd is indicatief.</p>}
                 {onSelectScenario && (
                   <button type="button" className="wx-btn-secondary mt-3 w-full" aria-pressed={selectedCapacity === scenario.capacityKwh}
-                    aria-label={`Selecteer ${scenario.capacityKwh} kWh`} onClick={() => onSelectScenario(scenario.capacityKwh)}>
+                    aria-label={`Selecteer ${scenario.capacityKwh} kWh`} onClick={() => onSelectScenario(scenario.capacityKwh, scenario.productKey)}>
                     {selectedCapacity === scenario.capacityKwh ? 'Geselecteerd' : 'Bekijk impact'}
                   </button>
                 )}
@@ -64,7 +67,7 @@ export function ScenarioTable({ analysisType, scenarios, recommendedCapacityKwh,
     );
   }
   const displayScenarios =
-    orderScenariosForRecommendationDisplay(scenarios, recommendedCapacityKwh, 9);
+    orderScenariosForRecommendationDisplay(scenarios, recommendedCapacityKwh, 9, preferredProductKeys);
 
   return (
     <div className="wx-card">
@@ -80,6 +83,7 @@ export function ScenarioTable({ analysisType, scenarios, recommendedCapacityKwh,
               <th className="p-2">Na kWh</th>
               <th className="p-2">Reductie kWh</th>
               <th className="p-2">Rest</th>
+              <th className="p-2">Restkwartieren</th>
               <th className="p-2">Compliance dataset</th>
               <th className="p-2">Gem. dagcompliance</th>
               <th className="p-2">Resterende max kW</th>
@@ -88,8 +92,8 @@ export function ScenarioTable({ analysisType, scenarios, recommendedCapacityKwh,
           <tbody>
             {displayScenarios.map((scenario) => (
               <tr
-                key={scenario.capacityKwh}
-                className={`border-b ${recommendedCapacityKwh != null && scenario.capacityKwh === recommendedCapacityKwh ? 'bg-emerald-50' : ''}`}
+                key={scenario.productKey ?? `${scenario.capacityKwh}:${scenario.optionLabel}`}
+                className={`border-b ${preferredProductKeys.includes(scenario.productKey ?? '') || (preferredProductKeys.length === 0 && recommendedCapacityKwh != null && scenario.capacityKwh === recommendedCapacityKwh) ? 'bg-emerald-50' : ''}`}
               >
                 <td className="p-2">{scenario.optionLabel}</td>
                 {(
@@ -108,6 +112,7 @@ export function ScenarioTable({ analysisType, scenarios, recommendedCapacityKwh,
                         <td className="p-2">{scenario.exceedanceEnergyKwhAfter.toFixed(2)}</td>
                         <td className="p-2">{reductionKwh.toFixed(2)}</td>
                         <td className="p-2">{remainingPct.toFixed(2)}%</td>
+                        <td className="p-2">{scenario.exceedanceIntervalsAfter}</td>
                         <td className="p-2">{(scenario.achievedComplianceDataset * 100).toFixed(1)}%</td>
                         <td className="p-2">{(scenario.achievedComplianceDailyAverage * 100).toFixed(1)}%</td>
                         <td className="p-2">{scenario.maxRemainingExcessKw.toFixed(2)}</td>

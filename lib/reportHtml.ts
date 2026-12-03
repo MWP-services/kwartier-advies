@@ -107,12 +107,24 @@ function getProductBrochureKey(product: PdfPayload['sizing']['recommendedProduct
   return null;
 }
 
-function getRecommendedBrochureInfo(payload: PdfPayload): { key: string; dataUri: string } | null {
+function getRecommendedBrochureInfo(payload: PdfPayload, preferHybrid = false): { key: string; dataUri: string } | null {
   const product = payload.sizing.recommendedProduct;
   const baseKey = getProductBrochureKey(product);
 
   if (!baseKey) return null;
+  // Preserve advice capacities while using the current product brochure names.
+  const brochureFiles: Record<string, string[]> = {
+    '96': ['112.pdf'],
+    '232': ['All-In-One 232 kWh leaflet.pdf'],
+    '261': preferHybrid ? ['261 hybride.pdf', '261.pdf'] : ['261.pdf', '261 hybride.pdf']
+  };
+  const namedFiles = brochureFiles[baseKey] ?? [`${baseKey}.pdf`];
   const asset = getEmbeddedAsset([
+    ...namedFiles.flatMap((fileName) => [
+      path.join(process.cwd(), '.next', 'assets', fileName),
+      path.join(process.cwd(), 'assets', fileName),
+      path.join(process.cwd(), 'public', 'assets', fileName)
+    ]),
     path.join(process.cwd(), '.next', 'assets', `${baseKey}.pdf`),
     path.join(process.cwd(), '.next', 'assets', `${baseKey}.jpg`),
     path.join(process.cwd(), '.next', 'assets', `${baseKey}.png`),
@@ -369,8 +381,8 @@ function generatePvInteractiveReportHtml(payload: PdfPayload): string {
             ${
               formulaAdvice
                 ? `<tr><th>Klanttype</th><td>${formulaAdvice.usedCustomerType}</td></tr>
-                   <tr><th>P50 / P75 / P90</th><td>${formulaAdvice.percentiles.p50StorageNeedKwh.toFixed(2)} / ${formulaAdvice.percentiles.p75StorageNeedKwh.toFixed(2)} / ${formulaAdvice.percentiles.p90StorageNeedKwh.toFixed(2)} kWh</td></tr>
-                   <tr><th>Conservatief / aanbevolen / ruim</th><td>${formulaAdvice.roundedAdvice.conservativeKwh} / ${formulaAdvice.roundedAdvice.recommendedKwh} / ${formulaAdvice.roundedAdvice.spaciousKwh} kWh</td></tr>`
+                   <tr><th>Theoretische dagbehoefte P50 / P75 / P90</th><td>${formulaAdvice.percentiles.p50StorageNeedKwh.toFixed(2)} / ${formulaAdvice.percentiles.p75StorageNeedKwh.toFixed(2)} / ${formulaAdvice.percentiles.p90StorageNeedKwh.toFixed(2)} kWh/dag</td></tr>
+                   <tr><th>Capaciteitsschatting uit theoretisch profiel (niet fysiek bevestigd)</th><td>${formulaAdvice.roundedAdvice.conservativeKwh} / ${formulaAdvice.roundedAdvice.recommendedKwh} / ${formulaAdvice.roundedAdvice.spaciousKwh} kWh</td></tr>`
                 : ''
             }
             <tr><th>Export voor/na batterij</th><td>${pvSummary.exportBefore.toFixed(2)} / ${pvSummary.exportAfter.toFixed(2)} kWh</td></tr>
@@ -539,10 +551,11 @@ function generatePvInteractiveReportHtml(payload: PdfPayload): string {
 
 function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
   const embeddedLogoSrc = getEmbeddedLogoSrc();
-  const brochure = getRecommendedBrochureInfo(payload);
+  const brochure = getRecommendedBrochureInfo(payload, true);
   const isFinancialReport = payload.reportVariant === 'financial';
   const formulaAdvice = payload.sizing.pvFormulaAdvice;
   const hybridAdvice = payload.sizing.pvSelfConsumptionAdvice;
+  const isPvTrading = payload.pvStrategy === 'PV_WITH_TRADING' || hybridAdvice?.configUsed.strategy === 'PV_WITH_TRADING';
   const pvCharts = payload.pvAdviceCharts;
   const recommendedScenario = hybridAdvice?.simulationAdvice.recommended ?? null;
   const pricingMode = hybridAdvice?.configUsed.pricingMode ?? 'average';
@@ -646,6 +659,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
     exportReductionKwhAnnualized: scenario.exportReductionKwhAnnualized ?? 0,
     cyclesPerYear: scenario.cyclesPerYear ?? 0,
     economicValue: scenario.annualValueEur ?? scenario.totalEconomicValueEur ?? 0,
+    shiftedExportKwh: scenario.shiftedExportedLaterKwh ?? 0,
     marginalGainPerAddedKwh: scenario.marginalGainPerAddedKwh ?? 0,
     isRecommended:
       scenario.capacityKwh ===
@@ -664,20 +678,31 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
         { label: 'Export met aanbevolen batterij', value: recommendedScenario.exportAfterKwh }
       ]
     : [];
-  const kpiCards = [
-    ['Aanbevolen batterij', payload.sizing.recommendedProduct?.label ?? `${recommendedScenario?.capacityKwh ?? payload.sizing.kWhNeeded} kWh`],
+  const standardKpiCards = [
+    ['Aanbevolen batterij', payload.sizing.recommendedProduct?.label ?? (recommendedScenario?.importReductionKwhAnnualized === 0 ? 'Geen batterij aanbevolen' : `${recommendedScenario?.capacityKwh ?? payload.sizing.kWhNeeded} kWh`)],
     ['Importreductie per jaar', recommendedScenario ? `${Math.round(recommendedScenario.importReductionKwhAnnualized).toLocaleString('nl-NL')} kWh/jaar` : '-'],
     ['Exportreductie per jaar', recommendedScenario ? `${Math.round(recommendedScenario.exportReductionKwhAnnualized).toLocaleString('nl-NL')} kWh/jaar` : '-'],
     ['Kwartiermetingen', payload.quality.rows.toLocaleString('nl-NL')],
     ['Cycli per jaar', recommendedScenario ? recommendedScenario.cyclesPerYear.toFixed(1) : '-'],
     ['Simulatieperiode', formatReportDateRange(payload.quality.startDate, payload.quality.endDate)]
   ];
+  const kpiCards = isPvTrading
+    ? [
+        ['Opgeslagen PV', `${(recommendedScenario?.chargedFromPvKwh ?? 0).toFixed(2)} kWh`],
+        ['Later geëxporteerd', `${(recommendedScenario?.shiftedExportedLaterKwh ?? 0).toFixed(2)} kWh`],
+        ['Opbrengst latere export', recommendedScenario?.tradingExportValueEur == null ? 'Niet berekend' : formatEuro(recommendedScenario.tradingExportValueEur)],
+        ['Cycli per jaar', recommendedScenario ? recommendedScenario.cyclesPerYear.toFixed(1) : '-'],
+        ['Simulatieperiode', formatReportDateRange(payload.quality.startDate, payload.quality.endDate)]
+      ]
+    : standardKpiCards;
   const scenarioCards = [
     { label: 'Conservatief', scenario: hybridAdvice?.simulationAdvice.conservative, tone: 'muted' },
     { label: 'Aanbevolen', scenario: hybridAdvice?.simulationAdvice.recommended, tone: 'recommended' },
     { label: 'Ruim', scenario: hybridAdvice?.simulationAdvice.spacious, tone: 'muted' }
   ].filter((item) => item.scenario != null);
-  const recommendedProductLabel = payload.sizing.recommendedProduct?.label ?? 'Geen haalbare configuratie';
+  const noPvImportReduction = recommendedScenario?.importReductionKwhAnnualized === 0;
+  const recommendedProductLabel = payload.sizing.recommendedProduct?.label ??
+    (noPvImportReduction ? 'Geen batterij aanbevolen' : 'Geen haalbare configuratie');
   const recommendedCapacityText =
     payload.sizing.recommendedProduct != null
       ? `${payload.sizing.recommendedProduct.capacityKwh} kWh`
@@ -703,11 +728,11 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
         ${embeddedLogoSrc ? `<img src="${embeddedLogoSrc}" alt="WattsNext logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" /><div class="logoFallback">WattsNext</div>` : `<div class="logoFallback" style="display:block;">WattsNext</div>`}
       </div>
       <div class="brand">
-        <h1>Batterijadvies op basis van kwartierdata</h1>
+        <h1>${isPvTrading ? 'PV + trading op basis van kwartierdata' : 'Batterijadvies op basis van kwartierdata'}</h1>
         <p>Slimme opslagcapaciteit voor meer eigen verbruik, lagere netafname en toekomstbestendige energiecontrole.</p>
       </div>
       <div class="advice-card">
-        <div class="advice-label">${recommendedScenario ? 'Beste balans' : 'Aanbevolen configuratie'}</div>
+        <div class="advice-label">${noPvImportReduction ? 'Geen verschuifbare netafname' : recommendedScenario ? 'Kleinste capaciteit op de 90%-regel' : 'Aanbevolen configuratie'}</div>
         <div class="advice-title">${recommendedProductLabel}</div>
         <div class="advice-metrics">
           <div class="advice-metric"><span>Totale opslagcapaciteit</span><strong>${recommendedCapacityText}</strong></div>
@@ -726,11 +751,12 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
         <h2 class="section-title">Managementsamenvatting</h2>
         <p class="section-intro">Het advies combineert historische kwartierdata met een simulatie van batterijgedrag. De uitkomst hieronder is bedoeld als praktisch batterijadvies voor dimensionering en vervolgbesluitvorming.</p>
         <table><tbody>
-          <tr><th>Aanbevolen configuratie</th><td>${payload.sizing.recommendedProduct?.label ?? 'Geen haalbare configuratie'}</td></tr>
+          <tr><th>Aanbevolen configuratie</th><td>${recommendedProductLabel}</td></tr>
           <tr><th>Benodigde capaciteit</th><td>${payload.sizing.kWhNeeded.toFixed(2)} kWh</td></tr>
           <tr><th>Benodigd vermogen</th><td>${payload.sizing.kWNeeded.toFixed(2)} kW</td></tr>
           <tr><th>Importreductie per jaar</th><td>${recommendedScenario ? `${Math.round(recommendedScenario.importReductionKwhAnnualized).toLocaleString('nl-NL')} kWh/jaar` : '-'}</td></tr>
           <tr><th>Exportreductie per jaar</th><td>${recommendedScenario ? `${Math.round(recommendedScenario.exportReductionKwhAnnualized).toLocaleString('nl-NL')} kWh/jaar` : '-'}</td></tr>
+          ${isPvTrading ? `<tr><th>Later uit batterij geëxporteerd</th><td>${(recommendedScenario?.shiftedExportedLaterKwh ?? 0).toFixed(2)} kWh</td></tr><tr><th>Waarde latere export</th><td>${recommendedScenario?.tradingExportValueEur == null ? 'Niet berekend' : formatEuro(recommendedScenario.tradingExportValueEur)}</td></tr>` : ''}
           <tr><th>Cycli per jaar</th><td>${recommendedScenario ? recommendedScenario.cyclesPerYear.toFixed(1) : '-'}</td></tr>
           ${
             hasFinancialValueData
@@ -931,7 +957,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
         <h2 class="section-title">Voorbeelddag: prijs en batterij-SOC</h2>
         <div id="pv-price-soc-chart" class="plot"></div>
         <div class="muted">X-as: kwartieren binnen een representatieve dag. Linker Y-as: prijs in EUR/kWh. Rechter Y-as: batterijlading in kWh.</div>
-        <div class="callout">Deze grafiek combineert prijsniveaus met batterijlading op een representatieve dag, zonder actieve netstroomhandel.</div>
+        <div class="callout">${isPvTrading ? 'PV + trading laadt uitsluitend met zonne-overschot en verkoopt opgeslagen PV alleen wanneer de latere exportprijs het rendementverlies compenseert.' : 'Deze grafiek combineert prijsniveaus met batterijlading op een representatieve dag, zonder actieve netstroomhandel.'}</div>
       </div>
     </section>`
         : ''
@@ -940,7 +966,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
     <section class="card">
         <h2 class="section-title">Conclusie en advies</h2>
         <table><tbody>
-          <tr><th>Aanbevolen batterij</th><td>${payload.sizing.recommendedProduct?.label ?? 'Geen haalbare configuratie'}</td></tr>
+          <tr><th>Aanbevolen batterij</th><td>${recommendedProductLabel}</td></tr>
           <tr><th>Waarom gekozen</th><td>${recommendedScenario?.recommendationReason ?? 'Beste balans tussen praktische opslag, benutting en waarde.'}</td></tr>
           <tr><th>Waarom groter niet altijd beter is</th><td>De meeropbrengst per extra kWh batterijcapaciteit vlakt af. Daardoor leveren grotere batterijen relatief minder extra importreductie en benutting op.</td></tr>
           <tr><th>Zelfstandig te begrijpen</th><td>Dit rapport combineert de formulematige basis met kwartiersimulatie, zodat een klant zonder applicatie kan volgen waarom de aanbevolen batterij is gekozen.</td></tr>
@@ -1024,6 +1050,16 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
         hovertemplate: '<b>%{customdata[0]}</b><br>%{customdata[1]}<br>Vermogen: %{customdata[2]}<br>Exportreductie: %{customdata[3]}<extra></extra>'
       }
     ];
+    if (isPvTrading) {
+      scenarioComparisonTraces.push({
+        type: 'bar',
+        name: 'Later uit batterij geëxporteerd',
+        x: scenarioX,
+        y: scenarioData.map(d => d.shiftedExportKwh),
+        marker: { color: '#2563EB' },
+        hovertemplate: '<b>%{x}</b><br>Later geëxporteerd: %{y:.2f} kWh<extra></extra>'
+      });
+    }
     if (hasEconomicValue) {
       scenarioComparisonTraces.push({
         type: 'scatter',
@@ -1169,7 +1205,7 @@ export function generateInteractiveReportHtml(payload: PdfPayload): string {
         label: `${capacity} kWh`, capacityKwh: capacity, powerKw: 0,
         unitCapacityKwh: capacity, breakdown: undefined
       } as NonNullable<PdfPayload['sizing']['recommendedProduct']> }
-    });
+    }, true);
     logAnnualBill('report.brochure.selected', traceId, { capacityKwh: capacity, found: Boolean(brochure), brochureKey: brochure?.key }, brochure ? 'info' : 'warn');
     const html = reportType === 'customer'
       ? generateAnnualBillCustomerReportHtml(payload.annualBill, getEmbeddedLogoSrc(), brochure)
@@ -1630,7 +1666,7 @@ export function generateInteractiveReportHtml(payload: PdfPayload): string {
                    <p class="muted">Uw browser ondersteunt geen inline PDF-weergave. Open het HTML-rapport in een moderne browser.</p>
                  </object>`
               : `<img class="brochureFrame" src="${brochure.dataUri}" alt="Productsheet batterij ${brochure.key}" style="object-fit:contain;" />`
-            : `<div class="callout"><p class="callout-title">Productsheet niet gevonden</p><p class="callout-body">Verwacht in assets: 64.pdf / 96.pdf / 232.pdf / 261.pdf / 2090.pdf / 5015.pdf (of .jpg) op basis van de aanbevolen batterij.</p></div>`
+            : `<div class="callout"><p class="callout-title">Productsheet niet gevonden</p><p class="callout-body">Verwacht in assets: 64.pdf, 112.pdf (96 kWh-advies), All-In-One 232 kWh leaflet.pdf, 261.pdf, 261 hybride.pdf, 2090.pdf of 5015.pdf op basis van de aanbevolen batterij.</p></div>`
         }
         ${brochure ? `<div class="muted" style="margin-top:8px;">Gekoppelde brochure: ${brochure.key}</div>` : ''}
       </div>

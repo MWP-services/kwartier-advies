@@ -20,6 +20,11 @@ export type PriceInterval = {
   exportPriceEurPerKwh?: number;
   feedInCostEurPerKwh?: number;
   fixedEnergyTaxEurPerKwh?: number;
+  marketPriceEurPerKwh?: number;
+  importMarkupEurPerKwh?: number;
+  energyTaxVatTreatment?: 'included' | 'excluded';
+  exportDeductionEurPerKwh?: number;
+  vatPercent?: number;
   source?: PriceSource;
 };
 

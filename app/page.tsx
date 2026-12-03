@@ -27,6 +27,7 @@ import { toScenarioResult } from '@/lib/calculations';
 import type { ColumnMapping } from '@/lib/parsing';
 import type { PdfPayload } from '@/lib/pdf';
 import type { PriceInterval } from '@/lib/pricing';
+import type { DynamicTariffDetails } from '@/src/lib/dynamicPrices';
 import type { ScenarioResult } from '@/lib/simulation';
 import { AnnualBillSavings } from '@/components/AnnualBillSavings';
 import { AnnualBillReportDialog } from '@/components/AnnualBillReportDialog';
@@ -253,6 +254,7 @@ export default function HomePage() {
   const [analysisId, setAnalysisId] = useState<string | null>(null);
   const [financialResult, setFinancialResult] = useState<PvSelfConsumptionAdviceResult | null>(null);
   const [financialPvAdviceCharts, setFinancialPvAdviceCharts] = useState<PvAdviceChartsData | null>(null);
+  const [dynamicTariffDetails, setDynamicTariffDetails] = useState<DynamicTariffDetails | null>(null);
   const [annualBillExtract, setAnnualBillExtract] = useState<AnnualBillExtract | null>(null);
   const [annualBillInput, setAnnualBillInput] = useState<AnnualBillInput>({ source: 'manual' });
   const [annualBillAdvice, setAnnualBillAdvice] = useState<AnnualBillAdviceResult | null>(null);
@@ -277,6 +279,7 @@ export default function HomePage() {
   ]);
   const [priceFileName, setPriceFileName] = useState<string | null>(null);
   const [selectedScenario, setSelectedScenario] = useState(64);
+  const [selectedScenarioProductKey, setSelectedScenarioProductKey] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isCalculatingFinancials, setIsCalculatingFinancials] = useState(false);
@@ -312,6 +315,11 @@ export default function HomePage() {
     pvImportPriceEurPerKwh: draftSettings.pvImportPriceEurPerKwh,
     pvExportCompensationEurPerKwh: draftSettings.pvExportCompensationEurPerKwh,
     pvFeedInCostEurPerKwh: draftSettings.pvFeedInCostEurPerKwh,
+    pvDynamicImportMarkupEurPerKwh: draftSettings.pvDynamicImportMarkupEurPerKwh ?? null,
+    pvDynamicEnergyTaxEurPerKwh: draftSettings.pvDynamicEnergyTaxEurPerKwh ?? null,
+    pvDynamicEnergyTaxVatTreatment: draftSettings.pvDynamicEnergyTaxVatTreatment ?? null,
+    pvDynamicExportDeductionEurPerKwh: draftSettings.pvDynamicExportDeductionEurPerKwh ?? null,
+    pvDynamicVatPercent: draftSettings.pvDynamicVatPercent ?? null,
     pvInstallationCostEur: draftSettings.pvInstallationCostEur ?? null,
     pvYearlyMaintenanceEur: draftSettings.pvYearlyMaintenanceEur ?? 0,
     pvFallbackToAveragePrices: draftSettings.pvFallbackToAveragePrices,
@@ -331,6 +339,7 @@ export default function HomePage() {
       if (financialResult) {
         setFinancialResult(null);
         setFinancialPvAdviceCharts(null);
+        setDynamicTariffDetails(null);
       }
     }
   }, [financialSettingsKey, financialResult]);
@@ -376,6 +385,7 @@ export default function HomePage() {
       setAnalysisId(null);
       setFinancialResult(null);
       setFinancialPvAdviceCharts(null);
+      setDynamicTariffDetails(null);
       setAnalyzedAt(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Bestand kon niet worden ingelezen');
@@ -466,6 +476,7 @@ export default function HomePage() {
       setAnalysisId(null);
       setFinancialResult(null);
       setFinancialPvAdviceCharts(null);
+      setDynamicTariffDetails(null);
     } catch (err) {
       logAnnualBill('browser.upload.failed', traceId, { ...annualBillErrorDetails(err), durationMs: Math.round(performance.now() - startedAt) }, 'error');
       setAnnualBillInput({
@@ -598,7 +609,9 @@ export default function HomePage() {
       if (annualTraceId) logAnnualBill('browser.analysis.ready', annualTraceId, { jobId: payload.jobId, recommendedBatteryKwh: result.annualBillAdvice?.recommendedBatteryKwh, confidence: result.annualBillAdvice?.confidence });
       setFinancialResult(null);
       setFinancialPvAdviceCharts(null);
+      setDynamicTariffDetails(null);
       setSelectedScenario(result.sizing.recommendedProduct?.capacityKwh ?? result.scenarios[0]?.capacityKwh ?? 64);
+      setSelectedScenarioProductKey(result.sizing.recommendedProduct?.productKey);
       setAnalyzedAt(new Date().toISOString());
       setAnalysisProgress({ percent: 100, label: 'Analyse gereed.' });
     } catch (err) {
@@ -661,6 +674,7 @@ export default function HomePage() {
       }));
       setFinancialResult(null);
       setFinancialPvAdviceCharts(null);
+      setDynamicTariffDetails(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Prijsbestand kon niet worden ingelezen');
     }
@@ -699,13 +713,16 @@ export default function HomePage() {
           formulaAdvice: analysisId ? undefined : analysisResult.sizing.pvFormulaAdvice ?? null,
           settings: {
             ...draftSettings,
-            pvCustomerType: appliedSettings?.pvCustomerType ?? draftSettings.pvCustomerType
+            pvCustomerType: appliedSettings?.pvCustomerType ?? draftSettings.pvCustomerType,
+            emergencyPowerEnabled: appliedSettings?.emergencyPowerEnabled ?? draftSettings.emergencyPowerEnabled,
+            emergencyPowerReservePercent:
+              appliedSettings?.emergencyPowerReservePercent ?? draftSettings.emergencyPowerReservePercent
           },
           priceIntervals: effectivePriceIntervals
         })
       });
       const payload = await readApiJson<
-        | { financialAdvice: PvSelfConsumptionAdviceResult; charts: PvAdviceChartsData | null }
+        | { financialAdvice: PvSelfConsumptionAdviceResult; charts: PvAdviceChartsData | null; dynamicTariffDetails?: DynamicTariffDetails | null }
         | { error?: string }
       >(response);
       if (!response.ok || !('financialAdvice' in payload)) {
@@ -716,6 +733,7 @@ export default function HomePage() {
       setFinancialProgress({ percent: 90, label: 'Rapportgrafieken en terugverdientijd klaarzetten...' });
       setFinancialResult(financialAdvice);
       setFinancialPvAdviceCharts(payload.charts);
+      setDynamicTariffDetails(payload.dynamicTariffDetails ?? null);
       setFinancialProgress({ percent: 100, label: 'Financiële berekening gereed.' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Financiele berekening kon niet worden uitgevoerd. Probeer opnieuw.');
@@ -913,6 +931,7 @@ export default function HomePage() {
       computePvStorageFormulaAdvice,
       toScenarioResult
     } = await import('@/lib/calculations');
+    const { buildPvSummaryFromScenario } = await import('@/lib/simulation');
     const formulaAdvice = analysisResult.sizing.pvFormulaAdvice ?? computePvStorageFormulaAdvice(analysisResult.intervals, {
       customerType: appliedSettings.pvCustomerType
     });
@@ -925,6 +944,10 @@ export default function HomePage() {
         })
       )
     );
+    const recommendedReportScenario = toScenarioResult({
+      ...financialResult.simulationAdvice.recommended,
+      optionLabel: `${financialResult.simulationAdvice.recommended.capacityKwh} kWh / ${financialResult.simulationAdvice.recommended.dischargePowerKw.toFixed(1)} kW`
+    });
     const reportPayload: PdfPayload = {
       reportVariant: 'financial',
       analysisType: appliedSettings.analysisType,
@@ -943,7 +966,7 @@ export default function HomePage() {
       peakMoments: [],
       intervals: [],
       highestPeakDay: analysisResult.highestPeakDay,
-      pvSummary: analysisResult.pvSummary,
+      pvSummary: buildPvSummaryFromScenario(recommendedReportScenario),
       pvAdviceCharts: financialPvAdviceCharts ?? buildPvAdviceChartsData(formulaAdvice, analysisResult.intervals, financialResult),
       scenarios: reportScenarios
     };
@@ -1756,6 +1779,11 @@ export default function HomePage() {
               Geen batterijconfiguratie voldoet aan het benodigde vermogen (kW).
             </p>
           )}
+          {analysisResult.analysisType === 'PEAK_SHAVING' && analysisResult.sizing.noScenarioMeetsCompliance && (
+            <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-3 text-amber-800">
+              Geen doorgerekende productconfiguratie haalt het ingestelde doel van {Math.round((appliedSettings?.compliance ?? draftSettings.compliance) * 100)}%. Er is daarom geen aanbevolen configuratie.
+            </p>
+          )}
 
           <KpiCards
             analysisType={analysisResult.analysisType}
@@ -1856,9 +1884,9 @@ export default function HomePage() {
                     <div className="rounded-lg border border-slate-200 bg-white p-3">
                       <div className="text-xs uppercase tracking-wide text-slate-500">Sterkste basis</div>
                       <div className="mt-1 text-lg font-semibold text-slate-900">
-                        P75 {advice.percentiles.p75StorageNeedKwh.toFixed(1)} kWh
+                        P75 theoretische dagbehoefte: {advice.percentiles.p75StorageNeedKwh.toFixed(1)} kWh/dag
                       </div>
-                      <div className="mt-1 text-xs text-slate-600">Representatieve dagelijkse opslagbehoefte vóór safety factor en DoD-correctie.</div>
+                      <div className="mt-1 text-xs text-slate-600">Theoretische overlap tussen dagexport en avond/nachtimport. Dit is geen fysiek bewezen opslagpotentieel.</div>
                     </div>
                     <div className="rounded-lg border border-slate-200 bg-white p-3">
                       <div className="text-xs uppercase tracking-wide text-slate-500">Datadekking</div>
@@ -1912,13 +1940,14 @@ export default function HomePage() {
                 scenarios={displayedPvScenarios}
                 recommendedCapacityKwh={analysisResult.sizing.recommendedProduct?.capacityKwh ?? null}
                 selectedScenarioCapacity={selectedScenario}
-                onSelectScenario={setSelectedScenario}
+                onSelectScenario={(capacity, productKey) => { setSelectedScenario(capacity); setSelectedScenarioProductKey(productKey); }}
               />
               <ScenarioCharts
                 analysisType={analysisResult.analysisType}
                 scenarios={displayedPvScenarios}
                 selectedScenarioCapacity={selectedScenario}
-                onSelectScenario={setSelectedScenario}
+                selectedScenarioProductKey={selectedScenarioProductKey}
+                onSelectScenario={(capacity, productKey) => { setSelectedScenario(capacity); setSelectedScenarioProductKey(productKey); }}
                 sizing={analysisResult.sizing}
                 efficiency={appliedSettings?.efficiency ?? draftSettings.efficiency}
                 safetyFactor={appliedSettings?.safetyFactor ?? draftSettings.safetyFactor}
@@ -2097,6 +2126,31 @@ export default function HomePage() {
                     <input className="wx-input" type="file" accept=".csv,.xlsx,.xls" onChange={(event) => { const file = event.target.files?.[0]; if (file) void handlePriceFile(file); }} />
                   </label>
                 )}
+                {draftSettings.pvPricingMode === 'dynamic' && priceIntervals.length === 0 && (
+                  <div className="lg:col-span-3 rounded-lg border border-slate-200 bg-white p-3">
+                    <p className="mb-3 text-sm font-medium text-slate-900">Opbouw automatisch opgehaalde klanttarieven</p>
+                    <p className="mb-3 text-xs text-slate-600">De marktprijs wordt exclusief btw opgehaald. Vul contractcomponenten in; lege velden worden als ontbrekend getoond en voor de berekening als € 0 aangenomen.</p>
+                    <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                      <label className="text-xs">Inkoopopslag excl. btw (€/kWh)
+                        <input className="wx-input" type="number" min="0" max="2" step="0.001" value={draftSettings.pvDynamicImportMarkupEurPerKwh ?? ''} onChange={(event) => setDraftSettings((prev) => ({ ...prev, pvDynamicImportMarkupEurPerKwh: toOptionalNumber(event.target.value) }))} />
+                      </label>
+                      <label className="text-xs">Energiebelasting (€/kWh)
+                        <input className="wx-input" type="number" min="0" max="2" step="0.001" value={draftSettings.pvDynamicEnergyTaxEurPerKwh ?? ''} onChange={(event) => setDraftSettings((prev) => ({ ...prev, pvDynamicEnergyTaxEurPerKwh: toOptionalNumber(event.target.value) }))} />
+                      </label>
+                      <label className="text-xs">Btw-status energiebelasting
+                        <select className="wx-input" value={draftSettings.pvDynamicEnergyTaxVatTreatment ?? ''} onChange={(event) => setDraftSettings((prev) => ({ ...prev, pvDynamicEnergyTaxVatTreatment: event.target.value ? event.target.value as 'included' | 'excluded' : undefined }))}>
+                          <option value="">Onbekend</option><option value="excluded">Exclusief btw</option><option value="included">Inclusief btw</option>
+                        </select>
+                      </label>
+                      <label className="text-xs">Terugleverinhouding excl. btw (€/kWh)
+                        <input className="wx-input" type="number" min="0" max="2" step="0.001" value={draftSettings.pvDynamicExportDeductionEurPerKwh ?? ''} onChange={(event) => setDraftSettings((prev) => ({ ...prev, pvDynamicExportDeductionEurPerKwh: toOptionalNumber(event.target.value) }))} />
+                      </label>
+                      <label className="text-xs">Btw-percentage
+                        <input className="wx-input" type="number" min="0" max="100" step="1" value={draftSettings.pvDynamicVatPercent ?? ''} onChange={(event) => setDraftSettings((prev) => ({ ...prev, pvDynamicVatPercent: toOptionalNumber(event.target.value) }))} />
+                      </label>
+                    </div>
+                  </div>
+                )}
               </div>
               {draftSettings.pvPricingMode !== 'average' && (
                 <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600">
@@ -2110,6 +2164,19 @@ export default function HomePage() {
                       <p>Fallbackmatches: {financialResult.configUsed.pricingStats.fallbackMatches}</p>
                       <p>Ontbrekende prijzen: {financialResult.configUsed.pricingStats.missingPrices}</p>
                     </>
+                  )}
+                  {priceIntervals.length > 0 && draftSettings.pvPricingMode === 'dynamic' && (
+                    <p className="mt-2 rounded bg-blue-50 p-2 text-slate-700">Geüploade tarieven gelden als all-in eindtarieven. Er worden geen opslag, energiebelasting of btw bij opgeteld.</p>
+                  )}
+                  {dynamicTariffDetails?.source === 'automatic' && (
+                    <div className="mt-2 space-y-1 rounded bg-blue-50 p-2 text-slate-700">
+                      <p>Automatische marktprijs (excl. btw): {dynamicTariffDetails.averageMarketPriceEurPerKwh == null ? 'niet beschikbaar' : `€ ${dynamicTariffDetails.averageMarketPriceEurPerKwh.toLocaleString('nl-NL', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}/kWh`}.</p>
+                      <p>Berekend klanttarief gemiddeld: afname {dynamicTariffDetails.averageImportPriceEurPerKwh == null ? 'niet beschikbaar' : `€ ${dynamicTariffDetails.averageImportPriceEurPerKwh.toLocaleString('nl-NL', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}/kWh`}; teruglevering {dynamicTariffDetails.averageExportPriceEurPerKwh == null ? 'niet beschikbaar' : `€ ${dynamicTariffDetails.averageExportPriceEurPerKwh.toLocaleString('nl-NL', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}/kWh`}.</p>
+                      <p>Afname: (marktprijs + inkoopopslag + energiebelasting excl. btw) × (1 + btw). De opgegeven belasting is {dynamicTariffDetails.energyTaxVatTreatment === 'included' ? 'inclusief' : dynamicTariffDetails.energyTaxVatTreatment === 'excluded' ? 'exclusief' : 'onbekend qua'} btw.</p>
+                      <p>Teruglevering: (marktprijs − terugleverinhouding) × (1 + btw); negatieve prijzen blijven behouden.</p>
+                      <p>Instellingen: opslag {dynamicTariffDetails.importMarkupEurPerKwh == null ? 'ontbreekt' : `€ ${dynamicTariffDetails.importMarkupEurPerKwh.toFixed(4)}/kWh`}, energiebelasting {dynamicTariffDetails.energyTaxEurPerKwh == null ? 'ontbreekt' : `€ ${dynamicTariffDetails.energyTaxEurPerKwh.toFixed(4)}/kWh`}, inhouding {dynamicTariffDetails.exportDeductionEurPerKwh == null ? 'ontbreekt' : `€ ${dynamicTariffDetails.exportDeductionEurPerKwh.toFixed(4)}/kWh`}, btw {dynamicTariffDetails.vatPercent == null ? 'ontbreekt' : `${dynamicTariffDetails.vatPercent}%`}.</p>
+                      {dynamicTariffDetails.missingComponents.length > 0 && <p className="font-medium text-amber-800">Ontbrekende componenten (als € 0 aangenomen): {dynamicTariffDetails.missingComponents.join(', ')}.</p>}
+                    </div>
                   )}
                 </div>
               )}
@@ -2152,13 +2219,15 @@ export default function HomePage() {
                 analysisType={analysisResult.analysisType}
                 scenarios={analysisResult.scenarios}
                 recommendedCapacityKwh={analysisResult.sizing.recommendedProduct?.capacityKwh ?? null}
+                preferredProductKeys={[analysisResult.sizing.recommendedProduct?.productKey, analysisResult.sizing.alternativeProduct?.productKey].filter((key): key is string => key != null)}
               />
 
               <ScenarioCharts
                 analysisType={analysisResult.analysisType}
                 scenarios={analysisResult.scenarios}
                 selectedScenarioCapacity={selectedScenario}
-                onSelectScenario={setSelectedScenario}
+                selectedScenarioProductKey={selectedScenarioProductKey}
+                onSelectScenario={(capacity, productKey) => { setSelectedScenario(capacity); setSelectedScenarioProductKey(productKey); }}
                 sizing={analysisResult.sizing}
                 efficiency={appliedSettings?.efficiency ?? draftSettings.efficiency}
                 safetyFactor={appliedSettings?.safetyFactor ?? draftSettings.safetyFactor}
@@ -2173,7 +2242,9 @@ export default function HomePage() {
               Aanbevolen:{' '}
               {analysisResult.sizing.recommendedProduct
                 ? analysisResult.sizing.recommendedProduct.label
-                : 'Geen haalbare batterijconfiguratie op basis van kWh + kW'}
+                : analysisResult.sizing.pvSelfConsumptionAdvice?.simulationAdvice.recommended.importReductionKwhAnnualized === 0
+                  ? 'Geen batterij aanbevolen: geen verschuifbare zonnestroom verlaagt de netafname.'
+                  : 'Geen haalbare batterijconfiguratie op basis van kWh + kW'}
             </p>
             {analysisResult.sizing.pvSelfConsumptionAdvice && (
               <>
@@ -2181,6 +2252,7 @@ export default function HomePage() {
                   Simulatiebasis: {analysisResult.sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.importReductionKwhAnnualized.toFixed(1)} kWh/jaar minder netafname,
                   {` `}{analysisResult.sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.exportReductionKwhAnnualized.toFixed(1)} kWh/jaar minder teruglevering en
                   {` `}{analysisResult.sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.cyclesPerYear.toFixed(1)} cycli/jaar.
+                  {' '}Marginale meeropbrengst: {analysisResult.sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.marginalGainPerAddedKwh?.toFixed(2) ?? '0.00'} kWh/jaar per extra kWh capaciteit.
                 </p>
                 <p>
                   Aanbevolen laad-/ontlaadvermogen: circa {analysisResult.sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.dischargePowerKw.toFixed(1)} kW.

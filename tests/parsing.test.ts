@@ -36,6 +36,25 @@ describe('parsing', () => {
     });
   });
 
+  it('distinguishes measured net import, export, PV generation, and total consumption columns', () => {
+    const mapping = autoDetectColumns(['Tijdstip', 'P1 import (kWh)', 'Netto teruglevering (kWh)', 'PV opwek (kWh)']);
+    expect(mapping).toEqual({
+      timestamp: 'Tijdstip',
+      consumptionKwh: 'P1 import (kWh)',
+      importKwh: 'P1 import (kWh)',
+      exportKwh: 'Netto teruglevering (kWh)',
+      pvKwh: 'PV opwek (kWh)'
+    });
+
+    const mapped = mapRows([{
+      Tijdstip: '2025-01-01 00:15',
+      'P1 import (kWh)': 2,
+      'Netto teruglevering (kWh)': 0,
+      'PV opwek (kWh)': 3
+    }], mapping!);
+    expect(mapped[0]).toMatchObject({ consumptionKwh: 5, importKwh: 2, exportKwh: 0, pvKwh: 3 });
+  });
+
   it('parses yyyy-mm-dd hh:mm local timestamps from supplier exports', () => {
     const parsed = parseTimestamp('2025-01-01 00:15');
 
@@ -67,6 +86,21 @@ describe('parsing', () => {
         pvKwh: undefined
       }
     ]);
+  });
+
+  it.each([
+    ['0,250', 0.25],
+    ['0.125', 0.125],
+    ['1.234,56', 1234.56],
+    ['1,234.56', 1234.56]
+  ])('parses CSV energy value %s as %s kWh', (raw, expected) => {
+    const mapped = mapRows(
+      [{ timestamp: '2025-01-01 00:15', consumption: raw }],
+      { timestamp: 'timestamp', consumptionKwh: 'consumption' }
+    );
+
+    expect(mapped).toHaveLength(1);
+    expect(mapped[0].consumptionKwh).toBe(expected);
   });
 
   it('does not classify supplier export headers as PV generation headers', () => {

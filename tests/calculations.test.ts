@@ -3,6 +3,8 @@ import {
   buildDayKwSeries,
   buildDayProfile,
   buildDataQualityReport,
+  derivePvIntervalFlow,
+  simulatePvBatteryScenario,
   buildPvAdviceChartsData,
   BATTERY_OPTIONS,
   buildSizingResultFromPvSelfConsumptionAdvice,
@@ -17,6 +19,9 @@ import {
   selectMinimumCostBatteryOptions,
   selectTopExceededIntervals
 } from '@/lib/calculations';
+import { defaultAnalysisSettings } from '@/lib/analysis';
+import { runAnalysis } from '@/lib/clientAnalysis';
+import { autoDetectColumns, mapRows } from '@/lib/parsing';
 
 const rows = Array.from({ length: 12 }, (_, idx) => ({
   timestamp: new Date(Date.UTC(2024, 0, 1, 0, idx * 15)).toISOString(),
@@ -180,6 +185,17 @@ describe('calculations', () => {
 
     expect(result.kWhNeededRaw).toBeLessThan(64);
     expect(result.recommendedProduct?.capacityKwh).toBe(40);
+    const pvScenarios = result.pvSelfConsumptionAdvice!.simulationAdvice.allScenarios;
+    const bestReduction = Math.max(...pvScenarios.filter((scenario) => scenario.isEligible).map((scenario) => scenario.importReductionKwhAnnualized));
+    const smallerOption = pvScenarios.find((scenario) => scenario.capacityKwh === 30)!;
+    const recommendedOption = pvScenarios.find((scenario) => scenario.capacityKwh === result.recommendedProduct?.capacityKwh)!;
+    expect(smallerOption.isEligible).toBe(true);
+    expect(smallerOption.importReductionKwhAnnualized / bestReduction).toBeGreaterThanOrEqual(0.7);
+    expect(smallerOption.importReductionKwhAnnualized / bestReduction).toBeLessThan(0.9);
+    expect(recommendedOption.importReductionKwhAnnualized).toBeGreaterThanOrEqual(bestReduction * 0.9);
+    expect(result.pvSelfConsumptionAdvice?.simulationAdvice.recommended.recommendationReason).toContain('90%');
+    expect(result.pvSelfConsumptionAdvice?.simulationAdvice.recommended.recommendationReason).toContain('cycli/jaar');
+    expect(result.pvSelfConsumptionAdvice?.simulationAdvice.recommended.recommendationReason).toContain('marginale meeropbrengst');
     expect(result.pvFormulaAdvice?.rawAdvice.capReason).toContain('particuliere');
   });
 
@@ -199,12 +215,12 @@ describe('calculations', () => {
     });
 
     expect(result.dailyRows.map((row) => row.dailyStorageNeedKwh)).toEqual([5, 6]);
-    expect(result.percentiles.p50StorageNeedKwh).toBeCloseTo(4.5, 5);
+    expect(result.percentiles.p50StorageNeedKwh).toBeCloseTo(5.5, 5);
     expect(result.percentiles.p75StorageNeedKwh).toBeGreaterThanOrEqual(result.percentiles.p50StorageNeedKwh);
     expect(result.roundedAdvice.recommendedKwh).toBeGreaterThan(0);
   });
 
-  it('does not count import before same-day PV as chronologically shiftable energy', () => {
+  it('does not reduce morning import with PV produced later when there is no later demand', () => {
     const intervals = processIntervals([
       { timestamp: '2024-01-01T05:00:00.000Z', consumptionKwh: 8, exportKwh: 0 }, // 06:00 Amsterdam
       { timestamp: '2024-01-01T12:00:00.000Z', consumptionKwh: 0, exportKwh: 10 }, // 13:00 Amsterdam
@@ -212,8 +228,10 @@ describe('calculations', () => {
     ], 500);
     const advice = computePvStorageFormulaAdvice(intervals, { customerType: 'home', minActiveDays: 1 });
 
-    expect(advice.dailyRows[0].dailyStorageNeedKwh).toBe(8); // retained as a clearly theoretical statistic
-    expect(advice.dailyRows[0].chronologicalShiftableKwh).toBe(0);
+    expect(advice.dailyRows[0].dailyStorageNeedKwh).toBe(8); // theoretical window overlap, not physical dispatch
+    expect(advice.explanation.join(' ')).toContain('geen batterijcapaciteit');
+    const simulation = computePvSelfConsumptionAdvice(intervals, { customerType: 'home' });
+    expect(simulation.simulationAdvice.recommended.gridImportReductionKwh).toBe(0);
   });
 
   it('keeps simulated home battery SOC across midnight by default', () => {
@@ -258,6 +276,14 @@ describe('calculations', () => {
     const charts = buildPvAdviceChartsData(advice, intervals);
 
     expect(charts.dailyStorageChart).toHaveLength(2);
+    expect(charts.dailyStorageChart.map((row) => row.dailyStorageNeedKwh)).toEqual(
+      advice.dailyRows.map((row) => row.dailyStorageNeedKwh)
+    );
+    expect(charts.dailyStorageChart.every((row) => row.p50 === advice.percentiles.p50StorageNeedKwh)).toBe(true);
+    expect(charts.monthlyStorageChart[0].monthlyUsefulStorageNeedKwh).toBeCloseTo(
+      advice.dailyRows.reduce((sum, row) => sum + row.dailyStorageNeedKwh, 0),
+      2
+    );
     expect(charts.storageDistributionChart.length).toBeGreaterThan(0);
     expect(charts.adviceComparisonChart.find((item) => item.label === 'Aanbevolen')?.emphasis).toBe(true);
     expect(charts.marginalGainChart[0].capacityKwh).toBe(5);
@@ -429,14 +455,9 @@ describe('calculations', () => {
     }).flat();
     const intervals = processIntervals(rows, 5000);
     const hybrid = computePvSelfConsumptionAdvice(intervals, { customerType: 'business' });
-    const minCapacityKwh = hybrid.formulaAdvice.p75StorageNeedKwh * 0.9;
-
-    expect(hybrid.formulaAdvice.p75StorageNeedKwh).toBe(1425);
-    expect(hybrid.simulationAdvice.recommended.capacityKwh).toBeGreaterThanOrEqual(minCapacityKwh);
+    expect(hybrid.formulaAdvice.p75StorageNeedKwh).toBe(1500);
     expect(hybrid.simulationAdvice.recommended.capacityKwh).not.toBe(64);
-    expect(
-      hybrid.simulationAdvice.allScenarios.find((scenario) => scenario.capacityKwh === 64)?.excludedReason
-    ).toBe('Onder minimale capaciteit t.o.v. P75-opslagbehoefte');
+    expect(hybrid.simulationAdvice.allScenarios.find((scenario) => scenario.capacityKwh === 64)?.excludedReason).toBeUndefined();
   });
 
   it('selects earliest timestamp when max observed kW ties', () => {
@@ -710,5 +731,69 @@ describe('calculations', () => {
 
     expect(report.non15MinIntervals).toBe(0);
     expect(report.missingIntervalsCount).toBe(0);
+  });
+
+  it('keeps PV charging power per quarter-hour despite an initial 30-minute gap', () => {
+    const intervals = processIntervals([
+      { timestamp: '2024-01-01T10:00:00.000Z', consumptionKwh: 0, pvKwh: 0 },
+      { timestamp: '2024-01-01T10:30:00.000Z', consumptionKwh: 0, pvKwh: 0 },
+      { timestamp: '2024-01-01T10:45:00.000Z', consumptionKwh: 0, pvKwh: 0 },
+      { timestamp: '2024-01-01T11:00:00.000Z', consumptionKwh: 0, pvKwh: 40 }
+    ], 500);
+    const result = simulatePvBatteryScenario(
+      intervals,
+      { capacityKwh: 64, usableFraction: 1, chargePowerKw: 32, dischargePowerKw: 32, roundTripEfficiency: 1 },
+      { intervalMinutesFallback: 15, startSocFraction: 0, minSocFraction: 0, maxSocFraction: 1, resetSocDaily: false, allowCarryOver: true }
+    );
+
+    expect(result.chargedFromPvKwh).toBeCloseTo(8, 5);
+  });
+
+  it('reports missing and duplicate quarter-hour measurements', () => {
+    const start = Date.UTC(2024, 0, 1, 0, 0);
+    const report = buildDataQualityReport([
+      { timestamp: new Date(start).toISOString(), consumptionKwh: 1 },
+      { timestamp: new Date(start).toISOString(), consumptionKwh: 1 },
+      { timestamp: new Date(start + 30 * 60_000).toISOString(), consumptionKwh: 1 }
+    ]);
+
+    expect(report.missingIntervalsCount).toBe(1);
+    expect(report.duplicateCount).toBe(1);
+    expect(report.warnings.join(' ')).toContain('duplicate timestamps');
+    expect(report.warnings.join(' ')).toContain('non-15-minute interval transitions');
+  });
+
+  it('uses measured import and export as the PV battery net flow while preserving both totals', () => {
+    const mapping = autoDetectColumns(['Tijdstip', 'P1 import (kWh)', 'P1 export (kWh)', 'PV opwek (kWh)'])!;
+    const mapped = mapRows([
+      { Tijdstip: '2025-06-01 12:00', 'P1 import (kWh)': 2, 'P1 export (kWh)': 3, 'PV opwek (kWh)': 4 }
+    ], mapping);
+    const result = runAnalysis(mapped, {
+      ...defaultAnalysisSettings,
+      analysisType: 'PV_SELF_CONSUMPTION',
+      interpretationMode: 'INTERVAL'
+    })!;
+
+    expect(result.intervals[0]).toMatchObject({ consumptionKwh: 3, importKwh: 2, exportKwh: 3, pvKwh: 4 });
+    const flow = derivePvIntervalFlow(result.intervals[0]);
+    expect(flow.surplusKwh).toBe(1);
+    expect(flow.loadDeficitKwh).toBe(0);
+  });
+
+  it('derives 5 kWh total use from 2 kWh P1 import and 3 kWh PV with no export', () => {
+    const mapping = autoDetectColumns(['Tijdstip', 'P1 import (kWh)', 'P1 export (kWh)', 'PV opwek (kWh)'])!;
+    const mapped = mapRows([
+      { Tijdstip: '2025-06-01 12:00', 'P1 import (kWh)': 2, 'P1 export (kWh)': 0, 'PV opwek (kWh)': 3 }
+    ], mapping);
+    const result = runAnalysis(mapped, {
+      ...defaultAnalysisSettings,
+      analysisType: 'PV_SELF_CONSUMPTION',
+      interpretationMode: 'INTERVAL'
+    })!;
+
+    expect(result.intervals[0]).toMatchObject({ consumptionKwh: 5, importKwh: 2, exportKwh: 0, pvKwh: 3 });
+    const flow = derivePvIntervalFlow(result.intervals[0]);
+    expect(flow.loadDeficitKwh).toBe(2);
+    expect(flow.surplusKwh).toBe(0);
   });
 });

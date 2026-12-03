@@ -31,16 +31,20 @@ export function KpiCards({
             value: `${(sizing.pvFormulaAdvice?.totals.totalExportKwh ?? 0).toFixed(2)} kWh`
           },
           {
-            label: 'P50 opslagbehoefte',
+            label: 'P50 theoretisch/dag',
             value: `${(sizing.pvFormulaAdvice?.percentiles.p50StorageNeedKwh ?? 0).toFixed(2)} kWh`
           },
           {
-            label: 'P75 opslagbehoefte',
+            label: 'P75 theoretisch/dag',
             value: `${(sizing.pvFormulaAdvice?.percentiles.p75StorageNeedKwh ?? 0).toFixed(2)} kWh`
           },
           {
             label: 'Aanbevolen',
-            value: sizing.recommendedProduct ? `${sizing.recommendedProduct.capacityKwh} kWh` : 'Geen haalbare optie',
+            value: sizing.recommendedProduct
+              ? `${sizing.recommendedProduct.capacityKwh} kWh`
+              : sizing.pvSelfConsumptionAdvice?.simulationAdvice.recommended.importReductionKwhAnnualized === 0
+                ? 'Geen batterij aanbevolen'
+                : 'Geen haalbare optie',
             subtext:
               sizing.pvSelfConsumptionAdvice != null
                 ? `${sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.dischargePowerKw.toFixed(1)} kW / ${sizing.pvSelfConsumptionAdvice.simulationAdvice.recommended.cyclesPerYear.toFixed(0)} cycli/jaar`
@@ -58,7 +62,10 @@ export function KpiCards({
           { label: 'Benodigd kW', value: sizing.kWNeeded.toFixed(2) },
           {
             label: 'Aanbevolen',
-            value: sizing.recommendedProduct ? `${sizing.recommendedProduct.capacityKwh} kWh` : 'Geen haalbare optie'
+            value: sizing.recommendedProduct ? sizing.recommendedProduct.label : 'Geen haalbare optie',
+            subtext: sizing.recommendedScenarioRemainingIntervals == null
+              ? undefined
+              : `Doel gehaald (${((sizing.recommendedScenarioAchievedCompliance ?? 0) * 100).toFixed(1)}%) · ${sizing.recommendedScenarioRemainingIntervals} kwartieren restoverschrijding · ${sizing.recommendedScenarioRemainingKw?.toFixed(1) ?? '0.0'} kW max.`
           }
         ];
 

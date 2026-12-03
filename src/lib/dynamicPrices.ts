@@ -8,13 +8,36 @@ export type DynamicPricePoint = {
   marketPriceEurPerKwh: number;
   importPriceEurPerKwh: number;
   exportPriceEurPerKwh: number;
+  priceComponents?: {
+    importMarkupEurPerKwh: number;
+    energyTaxEurPerKwh: number;
+    energyTaxVatTreatment: 'included' | 'excluded';
+    exportDeductionEurPerKwh: number;
+    vatPercent: number;
+  };
 };
 
 export type DynamicPriceCostConfig = {
   importMarkupEurPerKwh?: number;
   exportMarkupEurPerKwh?: number;
   fixedEnergyTaxEurPerKwh?: number;
+  energyTaxVatTreatment?: 'included' | 'excluded';
+  vatPercent?: number;
   vatMultiplier?: number;
+};
+
+export type DynamicTariffDetails = {
+  source: 'automatic' | 'upload';
+  marketPriceBasis: 'ex_vat' | 'uploaded_customer_final';
+  averageMarketPriceEurPerKwh?: number;
+  averageImportPriceEurPerKwh?: number;
+  averageExportPriceEurPerKwh?: number;
+  importMarkupEurPerKwh?: number;
+  energyTaxEurPerKwh?: number;
+  energyTaxVatTreatment?: 'included' | 'excluded';
+  exportDeductionEurPerKwh?: number;
+  vatPercent?: number;
+  missingComponents: string[];
 };
 
 export type FetchDynamicPricesOptions = DynamicPriceCostConfig & {
@@ -159,14 +182,18 @@ export function calculateDynamicIntervalPrices(
   marketPriceEurPerKwh: number,
   config: DynamicPriceCostConfig = {}
 ): Pick<DynamicPricePoint, 'importPriceEurPerKwh' | 'exportPriceEurPerKwh'> {
-  const vatMultiplier = config.vatMultiplier ?? 1;
+  const vatPercent = config.vatPercent ?? ((config.vatMultiplier ?? 1) - 1) * 100;
+  const vatMultiplier = 1 + vatPercent / 100;
   const fixedEnergyTaxEurPerKwh = config.fixedEnergyTaxEurPerKwh ?? 0;
+  const energyTaxExVat = config.energyTaxVatTreatment === 'included'
+    ? fixedEnergyTaxEurPerKwh / vatMultiplier
+    : fixedEnergyTaxEurPerKwh;
   const importMarkupEurPerKwh = config.importMarkupEurPerKwh ?? 0;
   const exportMarkupEurPerKwh = config.exportMarkupEurPerKwh ?? 0;
 
   return {
-    importPriceEurPerKwh: (marketPriceEurPerKwh + importMarkupEurPerKwh + fixedEnergyTaxEurPerKwh) * vatMultiplier,
-    exportPriceEurPerKwh: Math.max(0, marketPriceEurPerKwh - exportMarkupEurPerKwh)
+    importPriceEurPerKwh: (marketPriceEurPerKwh + importMarkupEurPerKwh + energyTaxExVat) * vatMultiplier,
+    exportPriceEurPerKwh: (marketPriceEurPerKwh - exportMarkupEurPerKwh) * vatMultiplier
   };
 }
 
@@ -210,7 +237,14 @@ export function normalizeEnergyZeroPrices(
         start,
         end,
         marketPriceEurPerKwh,
-        ...intervalPrices
+        ...intervalPrices,
+        priceComponents: {
+          importMarkupEurPerKwh: config.importMarkupEurPerKwh ?? 0,
+          energyTaxEurPerKwh: config.fixedEnergyTaxEurPerKwh ?? 0,
+          energyTaxVatTreatment: config.energyTaxVatTreatment ?? 'excluded',
+          exportDeductionEurPerKwh: config.exportMarkupEurPerKwh ?? 0,
+          vatPercent: config.vatPercent ?? ((config.vatMultiplier ?? 1) - 1) * 100
+        }
       };
     })
     .filter((point): point is DynamicPricePoint => point != null)
@@ -230,7 +264,9 @@ export async function fetchEnergyZeroPricesForDate(
     importMarkupEurPerKwh: options.importMarkupEurPerKwh ?? 0,
     exportMarkupEurPerKwh: options.exportMarkupEurPerKwh ?? 0,
     fixedEnergyTaxEurPerKwh: options.fixedEnergyTaxEurPerKwh ?? 0,
-    vatMultiplier: options.vatMultiplier ?? 1
+    vatMultiplier: options.vatMultiplier ?? 1,
+    energyTaxVatTreatment: options.energyTaxVatTreatment ?? 'excluded',
+    vatPercent: options.vatPercent
   });
   const cached = dynamicPriceCache.get(cacheKey);
   if (cached && Date.now() - cached.createdAt < PRICE_CACHE_TTL_MS) {
@@ -241,7 +277,8 @@ export async function fetchEnergyZeroPricesForDate(
   url.searchParams.set('date', dateIso);
   url.searchParams.set('usageType', '1');
   url.searchParams.set('interval', '4');
-  url.searchParams.set('inclBtw', 'true');
+  // Receive the market-only price; the customer's explicit contract components are applied locally.
+  url.searchParams.set('inclBtw', 'false');
 
   const response = await fetchWithTimeoutAndRetry(fetchImpl, url, options);
   if (!response.ok) {

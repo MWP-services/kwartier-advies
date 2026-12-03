@@ -159,10 +159,16 @@ export function derivePvIntervalFlow(
 
   if (mode === 'FULL_PV') {
     const pvKwh = Math.max(0, interval.pvKwh ?? 0);
-    const directSelfConsumptionKwh = Math.min(consumptionKwh, pvKwh);
+    const measuredImportKwh = interval.importKwh == null ? null : Math.max(0, interval.importKwh);
     const measuredExportKwh = interval.exportKwh == null ? null : Math.max(0, interval.exportKwh);
-    const surplusKwh = Math.max(0, measuredExportKwh ?? pvKwh - directSelfConsumptionKwh);
-    const loadDeficitKwh = Math.max(0, consumptionKwh - directSelfConsumptionKwh);
+    const directSelfConsumptionKwh = Math.min(consumptionKwh, Math.max(0, pvKwh - (measuredExportKwh ?? 0)));
+    const hasBothGridDirections = measuredImportKwh != null && measuredExportKwh != null;
+    const surplusKwh = hasBothGridDirections
+      ? Math.max(0, measuredExportKwh - measuredImportKwh)
+      : Math.max(0, measuredExportKwh ?? pvKwh - directSelfConsumptionKwh);
+    const loadDeficitKwh = hasBothGridDirections
+      ? Math.max(0, measuredImportKwh - measuredExportKwh)
+      : measuredImportKwh ?? Math.max(0, consumptionKwh - directSelfConsumptionKwh);
 
     return {
       mode,

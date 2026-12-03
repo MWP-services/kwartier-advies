@@ -20,16 +20,16 @@ const BASE_BATTERY_SPECS: Record<number, BatterySpec> = {
     roundTripEfficiency: 0.9
   },
   96: {
-    source: 'public/assets/96.pdf, pagina 2: ES96/48K-A/EU',
+    source: 'public/assets/112.pdf: brochure van het beschikbare 112,53 kWh-systeem, gekoppeld aan de 96 kWh-adviesoptie',
     fallback: true,
-    assumptions: 'Capaciteit en vermogen uit brochure; round-trip rendement ontbreekt, 90% aangenomen.',
+    assumptions: 'De brochure beschrijft 112,53 kWh en niet de 96 kWh-rekenoptie. De 96 kWh-modelwaarden zijn indicatief; round-trip rendement 90% aangenomen.',
     capacityKwh: 96.46,
     maxChargeKw: 48,
     maxDischargeKw: 48,
     roundTripEfficiency: 0.9
   },
   232: {
-    source: 'public/assets/232.pdf, pagina 2: ES232/115K-A/EU',
+    source: 'public/assets/All-In-One 232 kWh leaflet.pdf: ES232/115K-A/EU',
     assumptions: 'Nominale capaciteit afgerond op 232 kWh. Brochure Max. Efficiency 90% als systeemefficiëntie geïnterpreteerd.',
     capacityKwh: 232,
     maxChargeKw: 115,
