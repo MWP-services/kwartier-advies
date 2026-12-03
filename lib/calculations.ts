@@ -157,6 +157,7 @@ export interface PvSimulationConfig {
   maxSocFraction: number;
   resetSocDaily: boolean;
   allowCarryOver: boolean;
+  strategy?: PvStrategy;
 }
 
 export interface PvEconomicsConfig {
@@ -178,6 +179,11 @@ export interface PvBatterySimulationResult {
   capacityKwh: number;
   usableCapacityKwh: number;
   emergencyPowerReserveKwh?: number;
+  pvStrategy?: PvStrategy;
+  immediateExportedKwh?: number;
+  shiftedExportedLaterKwh?: number;
+  tradingExportValueEur?: number | null;
+  limitations?: string[];
   chargePowerKw: number;
   dischargePowerKw: number;
   importBeforeKwh: number;
@@ -245,6 +251,7 @@ export interface PvSelfConsumptionAdviceConfig {
   emergencyPowerEnabled?: boolean;
   emergencyPowerReservePercent?: number;
   roundTripEfficiency?: number;
+  strategy?: PvStrategy;
   resetSocDailyForHome?: boolean;
   allowCarryOverForBusiness?: boolean;
   minCyclesPerYearHome?: number;
@@ -290,6 +297,7 @@ export interface PvSelfConsumptionAdviceResult {
     exportCompensationEurPerKwh?: number;
     feedInCostEurPerKwh?: number;
     fixedEnergyTaxEurPerKwh?: number;
+    strategy?: PvStrategy;
   };
   warnings: string[];
   explanation: string[];
@@ -783,6 +791,7 @@ const DEFAULT_PV_SELF_CONSUMPTION_CONFIG: Required<
   emergencyPowerEnabled: false,
   emergencyPowerReservePercent: 10,
   roundTripEfficiency: 0.95,
+  strategy: 'SELF_CONSUMPTION_ONLY',
   resetSocDailyForHome: false,
   allowCarryOverForBusiness: true,
   minCyclesPerYearHome: 80,
@@ -813,6 +822,16 @@ function round6(value: number): number {
 function clampNonNegative(value: number | undefined | null): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, value ?? 0);
+}
+
+function hasUsablePvExportPrice(interval: ProcessedInterval): boolean {
+  return (
+    interval.exportPriceEurPerKwh != null &&
+    Number.isFinite(interval.exportPriceEurPerKwh) &&
+    interval.priceSource !== 'average_fallback' &&
+    interval.priceSource !== 'missing' &&
+    interval.pricingIndicative !== true
+  );
 }
 
 function normalizeAnnual(value: number, numberOfDays: number): number {
@@ -858,8 +877,9 @@ export function toScenarioResult(simulation: PvBatterySimulationResult): Scenari
     optionLabel: simulation.optionLabel,
     capacityKwh: simulation.capacityKwh,
     usableCapacityKwh: simulation.usableCapacityKwh,
+    pvStrategy: simulation.pvStrategy,
+    limitations: simulation.limitations,
     pvAnalysisMode: simulation.selfConsumptionRatioAfter == null ? 'EXPORT_ONLY' : 'FULL_PV',
-    pvStrategy: 'SELF_CONSUMPTION_ONLY',
     exceedanceIntervalsBefore: 0,
     exceedanceIntervalsAfter: 0,
     exceedanceEnergyKwhBefore: simulation.exportBeforeKwh,
@@ -878,9 +898,12 @@ export function toScenarioResult(simulation: PvBatterySimulationResult): Scenari
     importedEnergyAfterKwh: simulation.importAfterKwh,
     exportedEnergyBeforeKwh: simulation.exportBeforeKwh,
     exportedEnergyAfterKwh: simulation.exportAfterKwh,
+    immediateExportedKwh: simulation.immediateExportedKwh ?? simulation.exportBeforeKwh,
     capturedExportEnergyKwh: simulation.chargedFromPvKwh,
     storedPvUsedOnsiteKwh: simulation.dischargedToLoadKwh,
-    totalUsefulDischargedEnergyKwh: simulation.dischargedToLoadKwh,
+    shiftedExportedLaterKwh: simulation.shiftedExportedLaterKwh ?? 0,
+    tradingExportValueEur: simulation.tradingExportValueEur ?? null,
+    totalUsefulDischargedEnergyKwh: simulation.dischargedToLoadKwh + (simulation.shiftedExportedLaterKwh ?? 0),
     importReductionKwh: simulation.gridImportReductionKwh,
     exportReduction:
       simulation.exportBeforeKwh > 0 ? simulation.exportReductionKwh / simulation.exportBeforeKwh : 0,
@@ -1164,6 +1187,28 @@ export function simulatePvBatteryScenario(
   const maxSocKwh = usableCapacityKwh * simulationConfig.maxSocFraction;
   const maxChargeKwhThisInterval = batteryConfig.chargePowerKw * intervalHours;
   const maxDischargeKwhThisInterval = batteryConfig.dischargePowerKw * intervalHours;
+  const strategy = simulationConfig.strategy ?? 'SELF_CONSUMPTION_ONLY';
+  const profitableSaleIntervals = new Set<string>();
+  if (strategy === 'PV_WITH_TRADING') {
+    const priorPvExportPrices: number[] = [];
+    for (const interval of intervals) {
+      const flow = derivePvIntervalFlow(interval);
+      const price = interval.exportPriceEurPerKwh;
+      if (hasUsablePvExportPrice(interval) && price != null) {
+        const netExportPrice = price - (interval.feedInCostEurPerKwh ?? 0);
+        const lowestStoredEnergyOpportunityPrice = priorPvExportPrices.length > 0
+          ? Math.min(...priorPvExportPrices)
+          : null;
+        if (
+          lowestStoredEnergyOpportunityPrice != null &&
+          netExportPrice * batteryConfig.roundTripEfficiency > lowestStoredEnergyOpportunityPrice + 1e-9
+        ) {
+          profitableSaleIntervals.add(interval.timestamp);
+        }
+        if (flow.surplusKwh > 0) priorPvExportPrices.push(netExportPrice);
+      }
+    }
+  }
 
   let socKwh = Math.min(maxSocKwh, Math.max(minSocKwh, startSocKwh));
   let currentDay: string | null = null;
@@ -1171,8 +1216,11 @@ export function simulatePvBatteryScenario(
   let importAfterKwh = 0;
   let exportBeforeKwh = 0;
   let exportAfterKwh = 0;
+  let immediateExportedKwh = 0;
   let chargedFromPvKwh = 0;
   let dischargedToLoadKwh = 0;
+  let shiftedExportedLaterKwh = 0;
+  let tradingExportValueEur = 0;
   let fullBatteryEvents = 0;
   let emptyBatteryEvents = 0;
   let unusedPvBecauseBatteryFullKwh = 0;
@@ -1193,6 +1241,7 @@ export function simulatePvBatteryScenario(
     }
     currentDay = day;
 
+    const socAtIntervalStartKwh = socKwh;
     const flow = derivePvIntervalFlow(interval);
     const importKwh = clampNonNegative(flow.loadDeficitKwh);
     const exportKwh = clampNonNegative(flow.surplusKwh);
@@ -1209,6 +1258,7 @@ export function simulatePvBatteryScenario(
 
     let remainingExportKwh = exportKwh;
     let remainingImportKwh = importKwh;
+    let dischargedToLoadThisIntervalKwh = 0;
 
     if (exportKwh > 0) {
       const availableSpaceKwh = Math.max(0, maxSocKwh - socKwh);
@@ -1234,14 +1284,38 @@ export function simulatePvBatteryScenario(
       const socDecreaseKwh = dischargeEfficiency > 0 ? possibleDischargeToLoadKwh / dischargeEfficiency : 0;
       socKwh = Math.max(minSocKwh, socKwh - socDecreaseKwh);
       dischargedToLoadKwh += possibleDischargeToLoadKwh;
+      dischargedToLoadThisIntervalKwh = possibleDischargeToLoadKwh;
       remainingImportKwh = Math.max(0, importKwh - possibleDischargeToLoadKwh);
       if (deliverableFromSocKwh <= 1e-6 || socKwh <= minSocKwh + 1e-6) {
         emptyBatteryEvents += 1;
       }
     }
 
+    let dischargedToGridThisIntervalKwh = 0;
+    if (strategy === 'PV_WITH_TRADING' && profitableSaleIntervals.has(interval.timestamp)) {
+      // Only discharge PV that was already stored before this interval. Newly captured PV
+      // remains available for a later, more favorable export tariff.
+      const previouslyStoredDeliverableKwh = Math.max(0, socAtIntervalStartKwh - minSocKwh) * dischargeEfficiency;
+      const remainingPreviouslyStoredKwh = Math.max(0, previouslyStoredDeliverableKwh - dischargedToLoadThisIntervalKwh);
+      const remainingPowerLimitKwh = Math.max(0, maxDischargeKwhThisInterval - dischargedToLoadThisIntervalKwh);
+      dischargedToGridThisIntervalKwh = Math.min(
+        remainingPreviouslyStoredKwh,
+        remainingPowerLimitKwh,
+        Math.max(0, socKwh - minSocKwh) * dischargeEfficiency
+      );
+      if (dischargeEfficiency > 0) {
+        socKwh = Math.max(minSocKwh, socKwh - dischargedToGridThisIntervalKwh / dischargeEfficiency);
+      }
+      shiftedExportedLaterKwh += dischargedToGridThisIntervalKwh;
+      tradingExportValueEur += dischargedToGridThisIntervalKwh * (
+        (interval.exportPriceEurPerKwh ?? 0) - (interval.feedInCostEurPerKwh ?? 0)
+      );
+    }
+
     importAfterKwh += remainingImportKwh;
-    exportAfterKwh += remainingExportKwh;
+    const exportAfterThisIntervalKwh = remainingExportKwh + dischargedToGridThisIntervalKwh;
+    exportAfterKwh += exportAfterThisIntervalKwh;
+    immediateExportedKwh += remainingExportKwh;
     socTotalKwh += socKwh;
     maxSocObservedKwh = Math.max(maxSocObservedKwh, socKwh);
     socSeries.push({ timestamp: interval.timestamp, socKwh: round2(socKwh) });
@@ -1256,8 +1330,8 @@ export function simulatePvBatteryScenario(
       exportKwh * feedInCostEurPerKwh;
     const batteryCostForInterval =
       remainingImportKwh * (importPriceEurPerKwh + fixedEnergyTaxEurPerKwh) -
-      remainingExportKwh * exportPriceEurPerKwh +
-      remainingExportKwh * feedInCostEurPerKwh;
+      exportAfterThisIntervalKwh * exportPriceEurPerKwh +
+      exportAfterThisIntervalKwh * feedInCostEurPerKwh;
     const intervalValueEur = baselineCostForInterval - batteryCostForInterval;
     baselineEnergyCostEur += baselineCostForInterval;
     batteryEnergyCostEur += batteryCostForInterval;
@@ -1269,7 +1343,7 @@ export function simulatePvBatteryScenario(
       importBeforeKwh: round2(importKwh),
       importAfterKwh: round2(remainingImportKwh),
       exportBeforeKwh: round2(exportKwh),
-      exportAfterKwh: round2(remainingExportKwh),
+      exportAfterKwh: round2(exportAfterThisIntervalKwh),
       baselineCostEur: round6(baselineCostForInterval),
       batteryCostEur: round6(batteryCostForInterval),
       intervalValueEur: round6(intervalValueEur),
@@ -1279,7 +1353,7 @@ export function simulatePvBatteryScenario(
 
   const gridImportReductionKwh = Math.max(0, importBeforeKwh - importAfterKwh);
   const exportReductionKwh = Math.max(0, exportBeforeKwh - exportAfterKwh);
-  const equivalentFullCycles = usableCapacityKwh > 0 ? dischargedToLoadKwh / usableCapacityKwh : 0;
+  const equivalentFullCycles = usableCapacityKwh > 0 ? (dischargedToLoadKwh + shiftedExportedLaterKwh) / usableCapacityKwh : 0;
   const cyclesPerYear = normalizeAnnual(equivalentFullCycles, numberOfDays);
   const grossSavingsEur = gridImportReductionKwh * (economicsConfig?.importPriceEurPerKwh ?? 0);
   const lostExportRevenueEur =
@@ -1304,6 +1378,18 @@ export function simulatePvBatteryScenario(
     optionLabel: `${batteryConfig.capacityKwh} kWh / ${round2(batteryConfig.dischargePowerKw)} kW`,
     capacityKwh: batteryConfig.capacityKwh,
     usableCapacityKwh: round2(usableCapacityKwh),
+    pvStrategy: strategy,
+    immediateExportedKwh: round2(immediateExportedKwh),
+    shiftedExportedLaterKwh: round2(shiftedExportedLaterKwh),
+    tradingExportValueEur: strategy === 'PV_WITH_TRADING' ? round2(tradingExportValueEur) : null,
+    limitations:
+      strategy === 'PV_WITH_TRADING'
+        ? intervals.every((interval) => !hasUsablePvExportPrice(interval))
+          ? ['PV + trading is gekozen, maar exportprijsdata ontbreekt; opgeslagen PV wordt niet later aan het net verkocht.']
+          : intervals.some((interval) => !hasUsablePvExportPrice(interval))
+            ? ['PV + trading: exportprijsdata ontbreekt voor een of meer kwartieren; verkopen gebeurt alleen met beschikbare prijzen.']
+            : []
+        : [],
     chargePowerKw: round2(batteryConfig.chargePowerKw),
     dischargePowerKw: round2(batteryConfig.dischargePowerKw),
     importBeforeKwh: round2(importBeforeKwh),
@@ -1401,7 +1487,8 @@ export function computePvSelfConsumptionAdvice(
       !(
         (usedCustomerType === 'home' && resolvedHybridConfig.resetSocDailyForHome === true) ||
         (usedCustomerType === 'business' && resolvedHybridConfig.allowCarryOverForBusiness === false)
-      )
+      ),
+    strategy: resolvedHybridConfig.strategy ?? 'SELF_CONSUMPTION_ONLY'
   };
 
   const allScenarios = scenarioOptions
@@ -1537,13 +1624,23 @@ export function computePvSelfConsumptionAdvice(
       : 'Ruimste zinvolle optie voordat de meeropbrengst duidelijk afvlakt.';
 
   const warnings = [...formulaAdvice.warnings];
+  if (simulationConfig.strategy === 'PV_WITH_TRADING') {
+    const missingExportPriceCount = intervals.filter((interval) => !hasUsablePvExportPrice(interval)).length;
+    if (missingExportPriceCount === intervals.length) {
+      warnings.push('PV + trading is gekozen, maar exportprijsdata ontbreekt volledig; opgeslagen PV wordt niet later aan het net verkocht.');
+    } else if (missingExportPriceCount > 0) {
+      warnings.push(`PV + trading: exportprijsdata ontbreekt voor ${missingExportPriceCount} kwartieren; verkopen gebeurt alleen wanneer de toepasselijke exportprijs beschikbaar is.`);
+    }
+  }
   if (formulaAdvice.totals.numberOfDays < 365) {
     warnings.push('Dataset korter dan 12 maanden; jaarlijkse waarden zijn opgeschaald en dus indicatief.');
   }
   if (economicsEnabled && (resolvedEconomics.pricingMode === 'dynamic' || resolvedEconomics.pricingMode === 'variable')) {
     const stats = resolvedEconomics.pricingStats;
     warnings.push(
-      'Bij dynamische en variabele tarieven wordt de economische waarde per interval berekend. In PV-zelfverbruik laadt de batterij nog steeds alleen met zonne-overschot en niet voor actieve handel met netstroom.'
+      simulationConfig.strategy === 'PV_WITH_TRADING'
+        ? 'Bij dynamische en variabele tarieven wordt de economische waarde per interval berekend. PV + trading laadt uitsluitend met zonne-overschot en verkoopt opgeslagen PV alleen later wanneer de exportprijs de laadprijs na rendementsverlies overtreft.'
+        : 'Bij dynamische en variabele tarieven wordt de economische waarde per interval berekend. In PV-zelfverbruik laadt de batterij alleen met zonne-overschot en niet voor actieve handel met netstroom.'
     );
     if (stats) {
       if (stats.hourlyMatches > 0) {
@@ -1606,7 +1703,8 @@ export function computePvSelfConsumptionAdvice(
       importPriceEurPerKwh: resolvedEconomics.importPriceEurPerKwh,
       exportCompensationEurPerKwh: resolvedEconomics.exportCompensationEurPerKwh,
       feedInCostEurPerKwh: resolvedEconomics.feedInCostEurPerKwh,
-      fixedEnergyTaxEurPerKwh: resolvedEconomics.fixedEnergyTaxEurPerKwh
+      fixedEnergyTaxEurPerKwh: resolvedEconomics.fixedEnergyTaxEurPerKwh,
+      strategy: simulationConfig.strategy
     },
     warnings,
     explanation

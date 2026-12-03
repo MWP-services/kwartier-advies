@@ -555,6 +555,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
   const isFinancialReport = payload.reportVariant === 'financial';
   const formulaAdvice = payload.sizing.pvFormulaAdvice;
   const hybridAdvice = payload.sizing.pvSelfConsumptionAdvice;
+  const isPvTrading = payload.pvStrategy === 'PV_WITH_TRADING' || hybridAdvice?.configUsed.strategy === 'PV_WITH_TRADING';
   const pvCharts = payload.pvAdviceCharts;
   const recommendedScenario = hybridAdvice?.simulationAdvice.recommended ?? null;
   const pricingMode = hybridAdvice?.configUsed.pricingMode ?? 'average';
@@ -658,6 +659,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
     exportReductionKwhAnnualized: scenario.exportReductionKwhAnnualized ?? 0,
     cyclesPerYear: scenario.cyclesPerYear ?? 0,
     economicValue: scenario.annualValueEur ?? scenario.totalEconomicValueEur ?? 0,
+    shiftedExportKwh: scenario.shiftedExportedLaterKwh ?? 0,
     marginalGainPerAddedKwh: scenario.marginalGainPerAddedKwh ?? 0,
     isRecommended:
       scenario.capacityKwh ===
@@ -676,7 +678,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
         { label: 'Export met aanbevolen batterij', value: recommendedScenario.exportAfterKwh }
       ]
     : [];
-  const kpiCards = [
+  const standardKpiCards = [
     ['Aanbevolen batterij', payload.sizing.recommendedProduct?.label ?? (recommendedScenario?.importReductionKwhAnnualized === 0 ? 'Geen batterij aanbevolen' : `${recommendedScenario?.capacityKwh ?? payload.sizing.kWhNeeded} kWh`)],
     ['Importreductie per jaar', recommendedScenario ? `${Math.round(recommendedScenario.importReductionKwhAnnualized).toLocaleString('nl-NL')} kWh/jaar` : '-'],
     ['Exportreductie per jaar', recommendedScenario ? `${Math.round(recommendedScenario.exportReductionKwhAnnualized).toLocaleString('nl-NL')} kWh/jaar` : '-'],
@@ -684,6 +686,15 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
     ['Cycli per jaar', recommendedScenario ? recommendedScenario.cyclesPerYear.toFixed(1) : '-'],
     ['Simulatieperiode', formatReportDateRange(payload.quality.startDate, payload.quality.endDate)]
   ];
+  const kpiCards = isPvTrading
+    ? [
+        ['Opgeslagen PV', `${(recommendedScenario?.chargedFromPvKwh ?? 0).toFixed(2)} kWh`],
+        ['Later geëxporteerd', `${(recommendedScenario?.shiftedExportedLaterKwh ?? 0).toFixed(2)} kWh`],
+        ['Opbrengst latere export', recommendedScenario?.tradingExportValueEur == null ? 'Niet berekend' : formatEuro(recommendedScenario.tradingExportValueEur)],
+        ['Cycli per jaar', recommendedScenario ? recommendedScenario.cyclesPerYear.toFixed(1) : '-'],
+        ['Simulatieperiode', formatReportDateRange(payload.quality.startDate, payload.quality.endDate)]
+      ]
+    : standardKpiCards;
   const scenarioCards = [
     { label: 'Conservatief', scenario: hybridAdvice?.simulationAdvice.conservative, tone: 'muted' },
     { label: 'Aanbevolen', scenario: hybridAdvice?.simulationAdvice.recommended, tone: 'recommended' },
@@ -717,7 +728,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
         ${embeddedLogoSrc ? `<img src="${embeddedLogoSrc}" alt="WattsNext logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" /><div class="logoFallback">WattsNext</div>` : `<div class="logoFallback" style="display:block;">WattsNext</div>`}
       </div>
       <div class="brand">
-        <h1>Batterijadvies op basis van kwartierdata</h1>
+        <h1>${isPvTrading ? 'PV + trading op basis van kwartierdata' : 'Batterijadvies op basis van kwartierdata'}</h1>
         <p>Slimme opslagcapaciteit voor meer eigen verbruik, lagere netafname en toekomstbestendige energiecontrole.</p>
       </div>
       <div class="advice-card">
@@ -745,6 +756,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
           <tr><th>Benodigd vermogen</th><td>${payload.sizing.kWNeeded.toFixed(2)} kW</td></tr>
           <tr><th>Importreductie per jaar</th><td>${recommendedScenario ? `${Math.round(recommendedScenario.importReductionKwhAnnualized).toLocaleString('nl-NL')} kWh/jaar` : '-'}</td></tr>
           <tr><th>Exportreductie per jaar</th><td>${recommendedScenario ? `${Math.round(recommendedScenario.exportReductionKwhAnnualized).toLocaleString('nl-NL')} kWh/jaar` : '-'}</td></tr>
+          ${isPvTrading ? `<tr><th>Later uit batterij geëxporteerd</th><td>${(recommendedScenario?.shiftedExportedLaterKwh ?? 0).toFixed(2)} kWh</td></tr><tr><th>Waarde latere export</th><td>${recommendedScenario?.tradingExportValueEur == null ? 'Niet berekend' : formatEuro(recommendedScenario.tradingExportValueEur)}</td></tr>` : ''}
           <tr><th>Cycli per jaar</th><td>${recommendedScenario ? recommendedScenario.cyclesPerYear.toFixed(1) : '-'}</td></tr>
           ${
             hasFinancialValueData
@@ -945,7 +957,7 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
         <h2 class="section-title">Voorbeelddag: prijs en batterij-SOC</h2>
         <div id="pv-price-soc-chart" class="plot"></div>
         <div class="muted">X-as: kwartieren binnen een representatieve dag. Linker Y-as: prijs in EUR/kWh. Rechter Y-as: batterijlading in kWh.</div>
-        <div class="callout">Deze grafiek combineert prijsniveaus met batterijlading op een representatieve dag, zonder actieve netstroomhandel.</div>
+        <div class="callout">${isPvTrading ? 'PV + trading laadt uitsluitend met zonne-overschot en verkoopt opgeslagen PV alleen wanneer de latere exportprijs het rendementverlies compenseert.' : 'Deze grafiek combineert prijsniveaus met batterijlading op een representatieve dag, zonder actieve netstroomhandel.'}</div>
       </div>
     </section>`
         : ''
@@ -1038,6 +1050,16 @@ function generatePvInteractiveReportHtmlV2(payload: PdfPayload): string {
         hovertemplate: '<b>%{customdata[0]}</b><br>%{customdata[1]}<br>Vermogen: %{customdata[2]}<br>Exportreductie: %{customdata[3]}<extra></extra>'
       }
     ];
+    if (isPvTrading) {
+      scenarioComparisonTraces.push({
+        type: 'bar',
+        name: 'Later uit batterij geëxporteerd',
+        x: scenarioX,
+        y: scenarioData.map(d => d.shiftedExportKwh),
+        marker: { color: '#2563EB' },
+        hovertemplate: '<b>%{x}</b><br>Later geëxporteerd: %{y:.2f} kWh<extra></extra>'
+      });
+    }
     if (hasEconomicValue) {
       scenarioComparisonTraces.push({
         type: 'scatter',

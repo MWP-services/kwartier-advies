@@ -48,6 +48,7 @@ export function runAnalysis(
     });
     const hybridAdvice = computePvSelfConsumptionAdvice(intervals, {
       customerType: settings.pvCustomerType,
+      strategy: settings.pvStrategy,
       emergencyPowerEnabled: settings.emergencyPowerEnabled,
       emergencyPowerReservePercent: settings.emergencyPowerReservePercent
     });

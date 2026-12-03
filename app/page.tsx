@@ -931,6 +931,7 @@ export default function HomePage() {
       computePvStorageFormulaAdvice,
       toScenarioResult
     } = await import('@/lib/calculations');
+    const { buildPvSummaryFromScenario } = await import('@/lib/simulation');
     const formulaAdvice = analysisResult.sizing.pvFormulaAdvice ?? computePvStorageFormulaAdvice(analysisResult.intervals, {
       customerType: appliedSettings.pvCustomerType
     });
@@ -943,6 +944,10 @@ export default function HomePage() {
         })
       )
     );
+    const recommendedReportScenario = toScenarioResult({
+      ...financialResult.simulationAdvice.recommended,
+      optionLabel: `${financialResult.simulationAdvice.recommended.capacityKwh} kWh / ${financialResult.simulationAdvice.recommended.dischargePowerKw.toFixed(1)} kW`
+    });
     const reportPayload: PdfPayload = {
       reportVariant: 'financial',
       analysisType: appliedSettings.analysisType,
@@ -961,7 +966,7 @@ export default function HomePage() {
       peakMoments: [],
       intervals: [],
       highestPeakDay: analysisResult.highestPeakDay,
-      pvSummary: analysisResult.pvSummary,
+      pvSummary: buildPvSummaryFromScenario(recommendedReportScenario),
       pvAdviceCharts: financialPvAdviceCharts ?? buildPvAdviceChartsData(formulaAdvice, analysisResult.intervals, financialResult),
       scenarios: reportScenarios
     };

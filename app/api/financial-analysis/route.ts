@@ -183,6 +183,7 @@ export async function POST(request: Request) {
     const pricedIntervals = pricingAttachment?.intervalsWithPrices ?? intervals;
     const financialAdvice = computePvSelfConsumptionAdvice(pricedIntervals, {
       customerType: body.settings.pvCustomerType,
+      strategy: body.settings.pvStrategy,
       emergencyPowerEnabled: body.settings.emergencyPowerEnabled,
       emergencyPowerReservePercent: body.settings.emergencyPowerReservePercent,
       economics: {
